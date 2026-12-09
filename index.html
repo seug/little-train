@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Little Train</title>
+<style>
+  html,body{margin:0;height:100%;background:#2b2d42;overflow:hidden;touch-action:none;
+    user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font-family:system-ui,sans-serif}
+  #app{display:flex;flex-direction:column;height:100%}
+  #stage{flex:1;min-height:0;position:relative;overflow:hidden}
+  canvas{position:absolute;left:0;top:0;display:block;touch-action:none;cursor:grab}
+  #bar{display:flex;gap:clamp(6px,1.6vmin,16px);justify-content:center;align-items:center;
+    padding:clamp(6px,1.4vmin,12px);background:#1d1f33}
+  .sp{width:clamp(8px,3vmin,36px)}
+  button{width:clamp(54px,12vmin,104px);height:clamp(54px,12vmin,104px);border:0;border-radius:18%;
+    padding:clamp(8px,2vmin,16px);box-sizing:border-box;cursor:pointer;box-shadow:0 6px 0 rgba(0,0,0,.45);
+    transition:transform .06s;-webkit-tap-highlight-color:transparent;outline:none;flex:none}
+  button svg{width:100%;height:100%;display:block;shape-rendering:crispEdges}
+  button:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.45)}
+  button.on{box-shadow:0 6px 0 rgba(0,0,0,.45),0 0 0 5px #fff}
+  #bBack{background:#f4a261}#bStop{background:#e63946}#bFwd{background:#2a9d8f}
+  #bHorn{background:#ffd166}#bMinus,#bPlus{background:#4895ef}
+  #bVoice{width:clamp(40px,8vmin,64px);height:clamp(40px,8vmin,64px);background:#6c757d;padding:clamp(5px,1.2vmin,10px)}
+  #bVoice.on{background:#8338ec;box-shadow:0 6px 0 rgba(0,0,0,.45)}
+  #view{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:12px}
+  #view button{width:clamp(44px,8vmin,64px);height:clamp(44px,8vmin,64px);background:rgba(29,31,51,.75);padding:clamp(6px,1.3vmin,11px)}
+  #view button.on{background:#2a9d8f}
+  .shake{animation:shake .4s}
+  @keyframes shake{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+  .pulse{animation:pulse .6s 5}
+  @keyframes pulse{50%{transform:scale(1.18)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><canvas id="c"></canvas>
+    <div id="view"><button id="bFollow"></button><button id="bZoomIn"></button><button id="bZoomOut"></button><button id="bLang"></button></div>
+  </div>
+  <div id="bar">
+    <button id="bBack"></button><button id="bStop"></button><button id="bFwd"></button>
+    <div class="sp"></div><button id="bHorn"></button><div class="sp"></div>
+    <button id="bMinus"></button><button id="bPlus"></button>
+    <div class="sp"></div><button id="bVoice"></button>
+  </div>
+</div>
+<script>
+'use strict';
+/* =====================================================================
+   Little Train — single-file game for small kids.
+   Sections: i18n · settings · audio/voice · geometry · world · places ·
+             levels · train · cars & crossings · boarding · update ·
+             camera · render · input
+   ===================================================================== */
+
+// ---------------------------------------------------------------- i18n
+// All words live here. To add a language: copy a block, translate it,
+// set _speechLang, add a flag in FLAGS and its code to LANGS.
+const LANGS = ['en', 'ru'];
+const I18N = {
+  en: {
+    _speechLang: 'en-US', title: 'Little Train',
+    forward: 'Go forward', backward: 'Go backward', stop: 'Stop', horn: 'Horn',
+    addCar: 'Add a carriage', removeCar: 'Remove a carriage', voice: 'Voice on or off',
+    follow: 'Follow the train', zoomIn: 'Zoom in', zoomOut: 'Zoom out', language: 'Language',
+    stationRed: 'Red station', stationBlue: 'Blue station', stationYellow: 'Yellow station', stationPurple: 'Purple station',
+    placeFactory: 'Factory', placeMine: 'Mine', placeFarm: 'Farm', placeDepot: 'Depot',
+    sayStart: "Choo choo! Let's go!", sayStation: '{name}!',
+    sayAllAboard: 'All aboard!', sayByeBye: 'Here we are! Thank you!', sayLoad: 'Loading!', sayUnload: 'Unloading!',
+    sayNeedCarriage: 'Add a carriage!', sayFull: 'The train is full!',
+    sayCarriageAdded: 'One more carriage!', sayCarriageRemoved: 'Carriage off!', sayNoCarriage: 'No carriages left!',
+    sayTooMany: 'That is a lot of carriages!', sayNoRoom: 'No room here!', sayStopFirst: 'Stop the train first!',
+    sayEnd: 'End of the track!', sayLocked: 'The train is on the switch!', sayClosed: 'This track is closed for now!',
+    sayCarsWaiting: 'The cars are waiting for the train!', sayCarOnTrack: 'Wait for the car!',
+    sayDepot: 'Home at the depot!', sayVoiceOn: 'Hello! I can talk!', sayBeep: 'Beep beep!', sayLang: 'English',
+    sayLevelDone: 'Hooray! Job done!', sayNewPath: 'A new track is open!', sayFixed: 'The broken engine is fixed!',
+    sayAllDone: 'You finished all the levels! You are a great driver!', sayNewJob: 'New job! Look at the picture.',
+    levels: [
+      'Level one. Take three people from the red station to the blue station.',
+      'Level two. Bring three loads of coal from the mine to the factory.',
+      'Level three. Bring three parts from the factory to the depot, to fix the broken engine.',
+      'Level four. Take three people from the yellow station to the red station.',
+      'Level five. Bring three bundles of wheat from the farm to the factory.',
+      'Level six. Take four people from the purple station to the yellow station.',
+      'Level seven. Bring three loads of coal from the mine to the depot.',
+      'Level eight. Bring three parts from the factory to the mine.',
+      'Level nine. Take five people from the blue station to the purple station.',
+      'Level ten. Bring four bundles of wheat from the farm to the red station.'
+    ]
+  },
+  ru: {
+    _speechLang: 'ru-RU', title: 'Паровозик',
+    forward: 'Вперёд', backward: 'Назад', stop: 'Стоп', horn: 'Гудок',
+    addCar: 'Добавить вагон', removeCar: 'Убрать вагон', voice: 'Голос вкл/выкл',
+    follow: 'Следить за поездом', zoomIn: 'Приблизить', zoomOut: 'Отдалить', language: 'Язык',
+    stationRed: 'Красная станция', stationBlue: 'Синяя станция', stationYellow: 'Жёлтая станция', stationPurple: 'Фиолетовая станция',
+    placeFactory: 'Завод', placeMine: 'Шахта', placeFarm: 'Ферма', placeDepot: 'Депо',
+    sayStart: 'Чух-чух! Поехали!', sayStation: '{name}!',
+    sayAllAboard: 'Садимся!', sayByeBye: 'Приехали! Спасибо!', sayLoad: 'Грузим!', sayUnload: 'Разгружаем!',
+    sayNeedCarriage: 'Добавь вагон!', sayFull: 'Поезд полный!',
+    sayCarriageAdded: 'Ещё один вагон!', sayCarriageRemoved: 'Вагон отцепили!', sayNoCarriage: 'Вагонов больше нет!',
+    sayTooMany: 'Как много вагонов!', sayNoRoom: 'Тут нет места!', sayStopFirst: 'Сначала останови поезд!',
+    sayEnd: 'Конец пути!', sayLocked: 'Поезд стоит на стрелке!', sayClosed: 'Этот путь пока закрыт!',
+    sayCarsWaiting: 'Машины ждут поезд!', sayCarOnTrack: 'Подожди машину!',
+    sayDepot: 'Мы дома, в депо!', sayVoiceOn: 'Привет! Я умею говорить!', sayBeep: 'Би-бип!', sayLang: 'Русский',
+    sayLevelDone: 'Ура! Задание выполнено!', sayNewPath: 'Открылся новый путь!', sayFixed: 'Сломанный паровоз починили!',
+    sayAllDone: 'Ты прошёл все уровни! Ты лучший машинист!', sayNewJob: 'Новое задание! Посмотри на картинку.',
+    levels: [
+      'Уровень один. Отвези трёх пассажиров с красной станции на синюю.',
+      'Уровень два. Привези три груза угля из шахты на завод.',
+      'Уровень три. Отвези три детали с завода в депо, чтобы починить сломанный паровоз.',
+      'Уровень четыре. Отвези трёх пассажиров с жёлтой станции на красную.',
+      'Уровень пять. Отвези три снопа пшеницы с фермы на завод.',
+      'Уровень шесть. Отвези четырёх пассажиров с фиолетовой станции на жёлтую.',
+      'Уровень семь. Отвези три груза угля из шахты в депо.',
+      'Уровень восемь. Отвези три детали с завода на шахту.',
+      'Уровень девять. Отвези пять пассажиров с синей станции на фиолетовую.',
+      'Уровень десять. Отвези четыре снопа пшеницы с фермы на красную станцию.'
+    ]
+  }
+};
+let lang = 'en';
+function t(key, vars) {
+  let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  if (vars) for (const k in vars) s = s.replace('{' + k + '}', vars[k]);
+  return s;
+}
+
+// ------------------------------------------------------------ settings
+const STORE = 'littleTrain.v2';
+const settings = { lang: null, voice: true, carriages: 1, level: 0 };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) {} }
+lang = LANGS.includes(settings.lang) ? settings.lang : (LANGS.includes((navigator.language || 'en').slice(0, 2)) ? navigator.language.slice(0, 2) : 'en');
+
+// --------------------------------------------------------------- audio
+let ac = null;
+function audio() {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, dur, type = 'sine', vol = 0.15, when = 0, f2 = 0) {
+  if (!ac || ac.state !== 'running') return;
+  const t0 = ac.currentTime + Math.max(0, when), o = ac.createOscillator(), gn = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  gn.gain.setValueAtTime(0.0001, t0);
+  gn.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(gn).connect(ac.destination); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+const sfx = {
+  horn() { tone(311, 0.75, 'sawtooth', 0.08); tone(392, 0.75, 'sawtooth', 0.07); tone(311, 0.5, 'sawtooth', 0.08, 0.85); tone(392, 0.5, 'sawtooth', 0.07, 0.85); },
+  chime() { tone(659, 0.35, 'sine', 0.2); tone(831, 0.35, 'sine', 0.2, 0.18); tone(988, 0.6, 'sine', 0.2, 0.36); },
+  click() { tone(900, 0.05, 'square', 0.08); tone(600, 0.06, 'square', 0.06, 0.05); },
+  ding() { tone(1400, 0.25, 'triangle', 0.06); tone(1400, 0.25, 'triangle', 0.06, 0.3); },
+  pop() { tone(500, 0.12, 'sine', 0.18, 0, 1000); },
+  beep() { tone(520, 0.1, 'square', 0.07); tone(520, 0.1, 'square', 0.07, 0.15); },
+  bump() { tone(140, 0.2, 'sine', 0.25, 0, 70); },
+  no() { tone(300, 0.15, 'square', 0.06, 0, 200); },
+  add() { tone(523, 0.1, 'triangle', 0.18); tone(784, 0.15, 'triangle', 0.18, 0.1); },
+  remove() { tone(784, 0.1, 'triangle', 0.18); tone(523, 0.15, 'triangle', 0.18, 0.1); },
+  tick() { tone(1568, 0.08, 'square', 0.06); tone(2093, 0.1, 'square', 0.05, 0.07); },
+  fanfare() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.22, 'triangle', 0.18, i * 0.15)); },
+  // 8-bit "path unlocked" jingle: square-wave arpeggio + sparkle run
+  unlock() { [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.12, 'square', 0.07, i * 0.07));
+    [1568, 2093, 1568, 2093, 2637].forEach((f, i) => tone(f, 0.08, 'square', 0.05, 0.5 + i * 0.06)); tone(1047, 0.5, 'square', 0.06, 0.85); }
+};
+// ---- train sound: everything generated live, nothing repeats exactly ----
+let noiseBuf = null, brownBuf = null, rumble = null;
+const rr = (a, b) => a + Math.random() * (b - a);
+function noiseBuffers() {
+  if (noiseBuf) return;
+  const n = ac.sampleRate * 4;
+  noiseBuf = ac.createBuffer(1, n, ac.sampleRate); brownBuf = ac.createBuffer(1, n, ac.sampleRate);
+  const w = noiseBuf.getChannelData(0), br = brownBuf.getChannelData(0); let last = 0;
+  for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1; w[i] = x; last = (last + 0.02 * x) / 1.02; br[i] = last * 3.5; }
+}
+function noiseSrc(buf) { const s = ac.createBufferSource(); s.buffer = buf; return s; }
+function chuff(strength, speed) {
+  if (!ac || ac.state !== 'running') return;
+  noiseBuffers();
+  const t0 = ac.currentTime + rr(0, 0.025), dur = rr(0.12, 0.2) + 0.25 * (1 - speed), vol = strength * rr(0.7, 1.15);
+  const src = noiseSrc(noiseBuf), hp = ac.createBiquadFilter(), bp = ac.createBiquadFilter(), lp = ac.createBiquadFilter(), gn = ac.createGain();
+  hp.type = 'highpass'; hp.frequency.value = rr(150, 320);
+  bp.type = 'bandpass'; bp.Q.value = rr(0.4, 1.4);
+  const f0 = rr(900, 1700); bp.frequency.setValueAtTime(f0, t0); bp.frequency.exponentialRampToValueAtTime(f0 * rr(0.35, 0.6), t0 + dur);
+  lp.type = 'lowpass'; lp.frequency.value = rr(2500, 4500);
+  gn.gain.setValueAtTime(0.0001, t0);
+  gn.gain.exponentialRampToValueAtTime(vol, t0 + rr(0.008, 0.03));
+  gn.gain.exponentialRampToValueAtTime(vol * rr(0.3, 0.5), t0 + dur * 0.4);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(hp).connect(bp).connect(lp).connect(gn).connect(ac.destination);
+  src.start(t0, rr(0, 3.5), dur + 0.05);
+  if (strength > 0.15) tone(rr(55, 75), 0.12, 'sine', strength * 0.5, t0 - ac.currentTime, 40);
+}
+function railClick(vol) {
+  if (!ac || ac.state !== 'running') return;
+  noiseBuffers();
+  const t0 = ac.currentTime, src = noiseSrc(noiseBuf), bp = ac.createBiquadFilter(), gn = ac.createGain();
+  bp.type = 'bandpass'; bp.frequency.value = rr(1800, 3200); bp.Q.value = rr(2, 5);
+  gn.gain.setValueAtTime(0.0001, t0); gn.gain.exponentialRampToValueAtTime(vol * rr(0.6, 1), t0 + 0.003); gn.gain.exponentialRampToValueAtTime(0.0001, t0 + rr(0.03, 0.06));
+  src.connect(bp).connect(gn).connect(ac.destination); src.start(t0, rr(0, 3.5), 0.08);
+  tone(rr(90, 130), 0.05, 'sine', vol * 0.8, 0, 60);
+}
+function updateRumble(speedFrac) {
+  if (!ac || ac.state !== 'running') return;
+  if (!rumble) {
+    noiseBuffers();
+    const src = noiseSrc(brownBuf), lp = ac.createBiquadFilter(), gn = ac.createGain();
+    src.loop = true; lp.type = 'lowpass'; lp.Q.value = 2; gn.gain.value = 0;
+    src.connect(lp).connect(gn).connect(ac.destination); src.start();
+    rumble = { lp, gn, wob: 0 };
+  }
+  rumble.wob += (Math.random() - 0.5) * 0.2; rumble.wob *= 0.97;
+  const now = ac.currentTime;
+  rumble.gn.gain.setTargetAtTime(speedFrac * 0.18, now, 0.15);
+  rumble.lp.frequency.setTargetAtTime(70 + speedFrac * 160 + rumble.wob * 40, now, 0.1);
+}
+
+// --------------------------------------------------------------- voice
+const speech = { busy: 0, last: {}, voice: null };
+function pickVoice() {
+  if (!('speechSynthesis' in window)) return;
+  const vs = speechSynthesis.getVoices(), L = I18N[lang]._speechLang;
+  speech.voice = vs.find(v => v.lang === L && /samantha|milena|google|female|zira|aria|jenny|irina|svetlana/i.test(v.name))
+    || vs.find(v => v.lang === L) || vs.find(v => v.lang.slice(0, 2) === L.slice(0, 2)) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function sayText(text, id, cool = 4, force = false) {
+  if (!settings.voice || !('speechSynthesis' in window)) return;
+  const now = performance.now() / 1000;
+  if (!force && speech.last[id] && now - speech.last[id] < cool) return;
+  if (!force && speech.busy >= 2) return;
+  speech.last[id] = now;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = I18N[lang]._speechLang; if (speech.voice) u.voice = speech.voice;
+  u.rate = 0.95; u.pitch = 1.2;
+  let done = false; const fin = () => { if (!done) { done = true; speech.busy = Math.max(0, speech.busy - 1); } };
+  u.onend = fin; u.onerror = fin; setTimeout(fin, 9000);
+  speech.busy++; speechSynthesis.speak(u);
+}
+function say(key, vars, cool = 4) { sayText(t(key, vars), key + JSON.stringify(vars || ''), cool); }
+
+// ------------------------------------------------------------ geometry
+const W = 1280, H = 800;
+function pushLine(o, x, y) { const p = o[o.length - 1], n = Math.max(1, Math.ceil(Math.hypot(x - p.x, y - p.y))); for (let i = 1; i <= n; i++) o.push({ x: p.x + (x - p.x) * i / n, y: p.y + (y - p.y) * i / n }); }
+function pushArc(o, cx, cy, r, a0, a1) { const n = Math.max(2, Math.ceil(Math.abs(a1 - a0) * r)); for (let i = 1; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; o.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r }); } }
+function pushBez(o, p1, p2, p3) { const p0 = o[o.length - 1], n = 90; for (let i = 1; i <= n; i++) { const s = i / n, u = 1 - s; o.push({ x: u*u*u*p0.x + 3*u*u*s*p1[0] + 3*u*s*s*p2[0] + s*s*s*p3[0], y: u*u*u*p0.y + 3*u*u*s*p1[1] + 3*u*s*s*p2[1] + s*s*s*p3[1] }); } }
+function mkPath(pts) { const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)); return { pts, cum, len: cum[cum.length - 1] }; }
+function pathAt(p, s) {
+  const c = p.cum, P = p.pts;
+  if (s <= 0) return { x: P[0].x, y: P[0].y };
+  if (s >= p.len) return { x: P[P.length - 1].x, y: P[P.length - 1].y };
+  let lo = 0, hi = c.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
+  const k = (s - c[lo]) / ((c[hi] - c[lo]) || 1);
+  return { x: P[lo].x + (P[hi].x - P[lo].x) * k, y: P[lo].y + (P[hi].y - P[lo].y) * k };
+}
+function nearestS(p, x, y) { let b = 1e9, bi = 0; p.pts.forEach((q, i) => { const d = (q.x - x) ** 2 + (q.y - y) ** 2; if (d < b) { b = d; bi = i; } }); return p.cum[bi]; }
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let r = Math.imul(a ^ a >>> 15, 1 | a); r = r + Math.imul(r ^ r >>> 7, 61 | r) ^ r; return ((r ^ r >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// --------------------------------------------------------------- world
+// Track = graph of edges (polylines) joined at nodes. Nodes are switches
+// (trunk + two legs) or dead ends. The big loop is cut by 7 switches.
+const loop = [{ x: 260, y: 140 }];
+pushLine(loop, 1080, 140); pushArc(loop, 1080, 220, 80, -Math.PI / 2, 0);
+pushLine(loop, 1160, 580); pushArc(loop, 1080, 580, 80, 0, Math.PI / 2);
+pushLine(loop, 200, 660); pushArc(loop, 200, 580, 80, Math.PI / 2, Math.PI);
+pushLine(loop, 120, 220); pushArc(loop, 200, 220, 80, Math.PI, Math.PI * 1.5);
+pushLine(loop, 260, 140);
+const cuts = [0];
+[[640, 140], [980, 140], [1160, 260], [1000, 660], [560, 660], [120, 540]].forEach(([x, y]) => {
+  let b = 1e9, bi = 0; for (let i = cuts[cuts.length - 1] + 1; i < loop.length; i++) { const d = (loop[i].x - x) ** 2 + (loop[i].y - y) ** 2; if (d < b) { b = d; bi = i; } } cuts.push(bi);
+});
+cuts.push(loop.length - 1);
+const spur = (x, y, ...segs) => { const o = [{ x, y }]; segs.forEach(s => s.length === 2 ? pushLine(o, s[0], s[1]) : pushBez(o, s[0], s[1], s[2])); return o; };
+const S1 = 0, SA = 1, SB = 2, S2 = 3, S3 = 4, SD = 5, S4 = 6;
+const edges = [];
+for (let i = 0; i < 7; i++) edges.push({ path: mkPath(loop.slice(cuts[i], cuts[i + 1] + 1)), a: i, b: (i + 1) % 7 });
+edges.push({ path: mkPath(spur(260, 140, [[290, 140], [300, 80], [330, 80]], [560, 80])), a: S1, b: 7 });                                   // 7 farm
+edges.push({ path: mkPath(spur(640, 140, [[670, 140], [680, 196], [710, 196]], [910, 196], [[940, 196], [950, 140], [980, 140]])), a: SA, b: SB }); // 8 factory siding
+edges.push({ path: mkPath(spur(1160, 260, [[1160, 290], [1220, 290], [1220, 320]], [1220, 600])), a: S2, b: 8 });                          // 9 mine
+edges.push({ path: mkPath(spur(1000, 660, [[970, 660], [960, 600], [930, 600]], [740, 600])), a: S3, b: 9 });                              // 10 yellow
+edges.push({ path: mkPath(spur(560, 660, [[590, 660], [600, 720], [630, 720]], [900, 720])), a: SD, b: 10 });                              // 11 depot
+edges.push({ path: mkPath(spur(120, 540, [[120, 510], [180, 500], [180, 470]], [180, 280])), a: S4, b: 11 });                              // 12 purple
+const sw = (x, y, trunk, legs, bx, by) => ({ type: 'switch', x, y, trunk, legs, state: 0, badge: { x: bx, y: by }, shake: 0 });
+const nodes = [
+  sw(260, 140, 6, [0, 7], 244, 172), sw(640, 140, 0, [1, 8], 636, 110), sw(980, 140, 2, [1, 8], 984, 110),
+  sw(1160, 260, 2, [3, 9], 1128, 256), sw(1000, 660, 3, [4, 10], 1006, 692), sw(560, 660, 5, [4, 11], 540, 694),
+  sw(120, 540, 5, [6, 12], 88, 540),
+  { type: 'end' }, { type: 'end' }, { type: 'end' }, { type: 'end' }, { type: 'end' }
+];
+const switches = [S1, SA, SB, S2, S3, SD, S4];
+
+// -------------------------------------------------------------- places
+// Every place where the train loads/unloads. Units (people or cargo) wait
+// at a place and travel to unit.dest. `edge` = spur that must be open.
+function slotsFor(pl) { const o = []; for (let i = 0; i < 5; i++) o.push(pl[2] > pl[3] ? [pl[0] + pl[2] * (i + 0.5) / 5, pl[1] + 5] : [pl[0] + pl[2] / 2, pl[1] + pl[3] * (i + 0.5) / 5 + 2]); return o; }
+const PL = { red: 0, factory: 1, blue: 2, yellow: 3, purple: 4, mine: 5, farm: 6, depot: 7 };
+const places = [
+  { kind: 'station', key: 'stationRed', color: '#e63946', zone: [320, 128, 480, 152], plat: [330, 146, 140, 8], house: [350, 160, 100, 22] },
+  { kind: 'factory', key: 'placeFactory', color: '#fb8500', zone: [730, 184, 890, 208], plat: [740, 202, 140, 8], house: [756, 214, 108, 30] },
+  { kind: 'station', key: 'stationBlue', color: '#3a86ff', zone: [1148, 360, 1172, 520], plat: [1146, 370, 8, 140], house: [1104, 380, 36, 120] },
+  { kind: 'station', key: 'stationYellow', color: '#ffbe0b', zone: [750, 588, 910, 612], plat: [760, 587, 140, 8], house: [780, 560, 100, 22], edge: 10 },
+  { kind: 'station', key: 'stationPurple', color: '#8338ec', zone: [168, 280, 192, 400], plat: [186, 290, 8, 100], house: [198, 300, 32, 80], edge: 12 },
+  { kind: 'mine', key: 'placeMine', color: '#495057', zone: [1208, 420, 1232, 600], plat: [1226, 430, 10, 150], house: [1240, 452, 34, 34], edge: 9 },
+  { kind: 'farm', key: 'placeFarm', color: '#bc4749', zone: [340, 68, 560, 92], plat: [360, 86, 140, 8], house: [574, 50, 34, 26], edge: 7 },
+  { kind: 'depot', key: 'placeDepot', color: '#9c4a2f', zone: [640, 706, 905, 734], plat: [700, 739, 110, 7], house: null }
+];
+places.forEach((p, i) => { p.slots = slotsFor(p.plat); p.waiting = []; p.timer = 1 + i; });
+const SHED = [690, 705, 216, 30], STUB = [690, 760, 140];
+const ROADS = [[1026, 0, 28, 800], [0, 406, 630, 28]];
+const PONDS = [[430, 300, 34], [800, 420, 44], [860, 380, 26]];
+const FIELD = [620, 24, 150, 70];
+const PEOPLE_SKIN = '#f1c27d';
+const CAR_COLORS = ['#ef476f', '#118ab2', '#06d6a0', '#ffd166', '#8338ec', '#fb5607'];
+const WAGON_COLORS = ['#3a86ff', '#06d6a0', '#8338ec', '#fb8500', '#ef476f', '#118ab2'];
+const CARGO_COLOR = { coal: '#222222', parts: '#adb5bd', wheat: '#e9c46a' };
+
+// -------------------------------------------------------------- levels
+// unlock = spur edge that opens when the level is done.
+const LEVELS = [
+  { kind: 'person', from: PL.red, to: PL.blue, n: 3, unlock: 9 },
+  { kind: 'coal', from: PL.mine, to: PL.factory, n: 3 },
+  { kind: 'parts', from: PL.factory, to: PL.depot, n: 3, unlock: 10, fix: true },
+  { kind: 'person', from: PL.yellow, to: PL.red, n: 3, unlock: 7 },
+  { kind: 'wheat', from: PL.farm, to: PL.factory, n: 3, unlock: 12 },
+  { kind: 'person', from: PL.purple, to: PL.yellow, n: 4 },
+  { kind: 'coal', from: PL.mine, to: PL.depot, n: 3 },
+  { kind: 'parts', from: PL.factory, to: PL.mine, n: 3 },
+  { kind: 'person', from: PL.blue, to: PL.purple, n: 5 },
+  { kind: 'wheat', from: PL.farm, to: PL.red, n: 4 }
+];
+settings.level = clamp(settings.level | 0, 0, LEVELS.length);
+const edgeLocked = e => LEVELS.some((L, i) => L.unlock === e && settings.level <= i);
+const placeOpen = p => places[p].edge === undefined || !edgeLocked(places[p].edge);
+const engineFixed = () => settings.level > 2;
+let goal = null, levelBusy = false;
+function makeGoal() {
+  if (settings.level < LEVELS.length) return Object.assign({ done: 0, level: settings.level + 1 }, LEVELS[settings.level]);
+  const L = LEVELS[(Math.random() * LEVELS.length) | 0];                 // after level 10: endless random jobs
+  return Object.assign({ done: 0, level: 0 }, L, { n: 3 + ((Math.random() * 3) | 0), unlock: undefined, fix: false });
+}
+function sayGoal(force) {
+  if (!goal) return;
+  if (goal.level) sayText(I18N[lang].levels[goal.level - 1], 'goal', force ? 0 : 6, force);
+  else sayText(t('sayNewJob'), 'goal', force ? 0 : 6, force);
+}
+function startLevel() {
+  goal = makeGoal(); levelBusy = false;
+  places[goal.from].timer = 0.5;
+  setTimeout(() => sayGoal(false), 600);
+}
+function completeLevel() {
+  levelBusy = true;
+  sfx.fanfare(); say('sayLevelDone', null, 1); burstConfetti();
+  const done = goal;
+  setTimeout(() => {
+    if (settings.level < LEVELS.length) settings.level++;
+    save(); clearLeftovers(); sfx.pop();
+    if (done.fix) { say('sayFixed', null, 1); sfx.tick(); sparkle(740, 756); sparkle(770, 756); }
+    if (done.unlock !== undefined) setTimeout(() => revealPath(done.unlock), done.fix ? 2500 : 0);
+    const wait = (done.fix ? 2500 : 0) + (done.unlock !== undefined ? 4500 : 500);
+    setTimeout(() => {
+      if (settings.level === LEVELS.length && done.level === LEVELS.length) { say('sayAllDone', null, 1); burstConfetti(); sfx.fanfare(); setTimeout(startLevel, 5000); }
+      else startLevel();
+    }, wait);
+  }, 2600);
+}
+function revealPath(e) {
+  const P = edges[e].path, mid = pathAt(P, P.len * 0.6);
+  cam.target = { x: mid.x, y: mid.y, t: 4 };
+  sfx.unlock(); say('sayNewPath', null, 1);
+  for (let s = 0; s < P.len; s += 30) { const p = pathAt(P, s); setTimeout(() => sparkle(p.x, p.y), s * 3); }
+}
+
+// --------------------------------------------------------------- train
+// The train is a "route": a chain of directed edge traversals. head = the
+// engine's front, measured from the start of route[0]. Every vehicle is
+// placed by walking back along this chain, so carriages always follow the
+// exact path the engine took — also when reversing over switches.
+const ENG = 18, CL = 14, GAP = 2, STEP = 16, MAXCARS = 6, SEATS = 3;
+const VF = 46, VB = 23, ACC = 26, DEC = 50;
+const train = { route: [{ e: 11, rev: true }], head: ENG + MAXCARS * STEP + 6, v: 0, control: 'stop', cars: [], stopT: 0, served: PL.depot, started: false, chuffT: 0, chuffN: 0, joint: 0 };
+for (let i = 0; i < clamp(settings.carriages | 0, 0, MAXCARS); i++) train.cars.push({ units: [] });
+
+const trLen = tr => edges[tr.e].path.len;
+const startNode = tr => tr.rev ? edges[tr.e].b : edges[tr.e].a;
+const endNode = tr => tr.rev ? edges[tr.e].a : edges[tr.e].b;
+const trainLen = () => ENG + train.cars.length * STEP;
+function routeTotal() { let s = 0; for (const tr of train.route) s += trLen(tr); return s; }
+function nextTrav(nid, fromE) {
+  const n = nodes[nid]; if (n.type !== 'switch') return null;
+  const st = edgeLocked(n.legs[n.state]) ? 0 : n.state;
+  const e = fromE === n.trunk ? n.legs[st] : n.trunk;
+  return { e, rev: edges[e].a !== nid };
+}
+function routePoint(d) {
+  const r = train.route; let acc = 0;
+  for (let i = 0; i < r.length; i++) {
+    const L = trLen(r[i]);
+    if (d <= acc + L || i === r.length - 1) {
+      const tt = clamp(d - acc, 0, L), s = r[i].rev ? L - tt : tt, p = pathAt(edges[r[i].e].path, s);
+      return { x: p.x, y: p.y, e: r[i].e, s };
+    }
+    acc += L;
+  }
+}
+function extendHead() {
+  while (train.head > routeTotal()) {
+    const last = train.route[train.route.length - 1], nx = nextTrav(endNode(last), last.e);
+    if (!nx) { train.head = routeTotal(); return false; }
+    train.route.push(nx);
+  }
+  return true;
+}
+function extendTail() {
+  while (train.head - trainLen() < 0) {
+    const first = train.route[0], nx = nextTrav(startNode(first), first.e);
+    if (!nx) return false;
+    train.route.unshift({ e: nx.e, rev: !nx.rev }); train.head += trLen(train.route[0]);
+  }
+  return true;
+}
+function trimRoute() {
+  const r = train.route;
+  while (r.length > 1 && train.head < routeTotal() - trLen(r[r.length - 1])) r.pop();
+  while (r.length > 1 && trLen(r[0]) < train.head - trainLen() - 1) { train.head -= trLen(r[0]); r.shift(); }
+}
+function moveTrain(dx) {
+  let blocked = false;
+  train.head += dx;
+  if (dx > 0 && !extendHead()) blocked = true;
+  if (dx < 0 && !extendTail()) { train.head = trainLen(); blocked = true; }
+  trimRoute();
+  return blocked;
+}
+// Walk the track ahead of the head (dir 1) or behind the tail (dir -1)
+// without moving the train. fn(traversal, off): off = distance from the
+// train end to the traversal's start. fn(null, off) marks a dead end.
+function walk(dir, max, fn) {
+  const r = train.route; let tr, off;
+  if (dir > 0) { tr = r[r.length - 1]; off = -(trLen(tr) - (routeTotal() - train.head)); }
+  else { tr = { e: r[0].e, rev: !r[0].rev }; off = -(trLen(tr) - (train.head - trainLen())); }
+  for (let k = 0; k < 8; k++) {
+    if (fn(tr, off)) return;
+    off += trLen(tr);
+    if (off > max) return;
+    const nx = nextTrav(endNode(tr), tr.e);
+    if (!nx) { fn(null, off); return; }
+    tr = nx;
+  }
+}
+function distToEnd(dir) { let d = Infinity; walk(dir, 160, (tr, off) => { if (!tr) d = off; }); return d; }
+function distToTrackPoint(e, s, max = 200) {
+  let acc = 0, lo = train.head - trainLen();
+  for (const tr of train.route) { if (tr.e === e) { const d = acc + (tr.rev ? trLen(tr) - s : s); if (d >= lo - 1 && d <= train.head + 1) return { d: 0, dir: 0 }; } acc += trLen(tr); }
+  let best = { d: Infinity, dir: 0 };
+  for (const dir of [1, -1]) walk(dir, max, (tr, off) => { if (tr && tr.e === e) { const d = off + (tr.rev ? trLen(tr) - s : s); if (d >= 0 && d < best.d) best = { d, dir }; } });
+  return best;
+}
+function isLocked(nid) {
+  const r = train.route, lo = train.head - trainLen() - 4, hi = train.head + 4; let c = 0;
+  if (startNode(r[0]) === nid && lo <= 0) return true;
+  for (let i = 0; i < r.length; i++) { c += trLen(r[i]); if (endNode(r[i]) === nid && c >= lo && c <= hi) return true; }
+  return false;
+}
+function vehicles() {
+  const h = train.head, out = [{ kind: 'eng', f: routePoint(h), b: routePoint(h - ENG), c: routePoint(h - ENG / 2) }];
+  train.cars.forEach((car, k) => { const fd = h - ENG - GAP - k * STEP; out.push({ kind: 'car', k, f: routePoint(fd), b: routePoint(fd - CL), c: routePoint(fd - CL / 2) }); });
+  return out;
+}
+extendTail(); extendHead();
+let veh = vehicles();
+
+// ------------------------------------------------- cars & level crossings
+// 1. A crossing closes when the train is within CLOSE_D along the track.
+// 2. Cars stop with their front before the barrier and never stop on the
+//    tracks (they wait if there is no room after the crossing).
+// 3. If a car is still on the crossing, the train brakes before it.
+const CLOSE_D = 130, CAR_HALF = 7;
+const carPaths = [];
+{ const v = [{ x: 1033, y: -24 }]; pushLine(v, 1033, 824); pushLine(v, 1047, 824); pushLine(v, 1047, -24); pushLine(v, 1033, -24); carPaths.push(mkPath(v)); }
+{ const l = [{ x: -24, y: 426 }]; pushLine(l, 630, 426); pushArc(l, 630, 420, 6, Math.PI / 2, -Math.PI / 2); pushLine(l, -24, 414); pushLine(l, -24, 426); carPaths.push(mkPath(l)); }
+const crossings = [
+  { x: 1040, y: 140, e: 2, horiz: true, road: ROADS[0] }, { x: 1040, y: 660, e: 3, horiz: true, road: ROADS[0] },
+  { x: 120, y: 420, e: 6, horiz: false, road: ROADS[1] }, { x: 180, y: 420, e: 12, horiz: false, road: ROADS[1] }
+];
+crossings.forEach(c => { c.s = nearestS(edges[c.e].path, c.x, c.y); c.closed = false; c.bar = 0; c.blink = 0; c.occupied = false; c.trainD = { d: Infinity, dir: 0 }; });
+const stopLines = carPaths.map(() => []);
+carPaths.forEach((p, pi) => crossings.forEach((c, ci) => {
+  let inPass = false, best = 1e9, bs = 0;
+  p.pts.forEach((q, i) => {
+    const d = Math.hypot(q.x - c.x, q.y - c.y);
+    if (d < 12) { inPass = true; if (d < best) { best = d; bs = p.cum[i]; } }
+    else if (inPass) { stopLines[pi].push({ ci, s: bs - 14 - 3 - CAR_HALF, exit: bs + 14 }); inPass = false; best = 1e9; }
+  });
+}));
+const cars = [];
+[[0, 0], [0, 280], [0, 560], [0, 900], [0, 1250], [1, 40], [1, 330], [1, 700], [1, 1000]].forEach(([pi, s], i) =>
+  cars.push({ p: pi, s, v: 0, vmax: 26 + (i * 7) % 10, color: CAR_COLORS[i % CAR_COLORS.length], waited: false }));
+
+// ----------------------------------------------------------- particles
+const hops = [], puffs = [], confetti = [], sparks = [];
+function hop(fx, fy, tx, ty, unit, done) { hops.push({ fx, fy, tx, ty, unit, t: 0, dur: 0.45, done }); }
+function sparkle(x, y) { for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; sparks.push({ x, y, vx: Math.cos(a) * 25, vy: Math.sin(a) * 25, life: 0.5 }); } }
+function burstConfetti() { const cs = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93', '#ff924c', '#f15bb5']; for (let i = 0; i < 120; i++) confetti.push({ sx: Math.random(), sy: -Math.random() * 0.3, vx: (Math.random() - 0.5) * 0.1, vy: 0.15 + Math.random() * 0.2, c: cs[i % 7], life: 5 }); }
+
+// ------------------------------------------------------------ boarding
+const inZone = (pl, p) => p.x >= pl.zone[0] && p.x <= pl.zone[2] && p.y >= pl.zone[1] && p.y <= pl.zone[3];
+function newUnit(kind, from, to) { return { kind, from, dest: to, color: kind === 'person' ? places[to].color : CARGO_COLOR[kind] }; }
+function spawnAt(pi) {
+  const pl = places[pi];
+  if (pl.waiting.length >= 5 || !placeOpen(pi)) return;
+  // only the current job spawns units, so the train never fills with
+  // things a small kid can't figure out where to take
+  if (goal && !levelBusy && goal.from === pi) pl.waiting.push(newUnit(goal.kind, pi, goal.to));
+}
+// job done: leftovers vanish with a sparkle so every level starts clean
+function clearLeftovers() {
+  board = null;
+  places.forEach(pl => { pl.waiting.forEach((u, i) => sparkle(pl.slots[i][0], pl.slots[i][1] - 3)); pl.waiting = []; });
+  train.cars.forEach((c, ci) => { if (c.units.length && veh[ci + 1]) sparkle(veh[ci + 1].c.x, veh[ci + 1].c.y); c.units = []; c.pending = 0; });
+}
+let board = null;
+function startBoarding(pi) {
+  const pl = places[pi];
+  sfx.chime(); say('sayStation', { name: t(pl.key) }, 8);
+  const q = [];
+  train.cars.forEach((car, ci) => car.units.forEach(u => { if (u.dest === pi) q.push({ type: 'off', ci, u }); }));
+  const offs = q.length, offPeople = q.some(a => a.u.kind === 'person');
+  for (let i = 0; i < 20; i++) q.push({ type: 'on' });
+  const free = train.cars.reduce((a, c) => a + SEATS - c.units.length, 0) + offs;
+  const loadPeople = pl.waiting.some(u => u.kind === 'person');
+  if (offs) setTimeout(() => say(offPeople ? 'sayByeBye' : 'sayUnload', null, 6), 900);
+  else if (pl.waiting.length && !train.cars.length) { setTimeout(() => say('sayNeedCarriage', null, 8), 900); pulse('bPlus'); }
+  else if (pl.waiting.length && free > 0) setTimeout(() => say(loadPeople ? 'sayAllAboard' : 'sayLoad', null, 6), 900);
+  else if (pl.waiting.length) setTimeout(() => say('sayFull', null, 8), 900);
+  board = { pi, q, timer: 0.9 };
+}
+function stepBoarding(dt) {
+  if (!board) return;
+  if (Math.abs(train.v) > 0.5) { board = null; return; }
+  board.timer -= dt; if (board.timer > 0) return;
+  const pl = places[board.pi], pi = board.pi;
+  while (board.q.length) {
+    const a = board.q.shift();
+    if (a.type === 'off') {
+      const car = train.cars[a.ci]; if (!car) continue;
+      const i = car.units.indexOf(a.u); if (i < 0) continue;
+      car.units.splice(i, 1);
+      const c = veh[a.ci + 1].c, slot = pl.slots[(Math.random() * 5) | 0];
+      hop(c.x, c.y, slot[0], slot[1] - 2, a.u, () => { sparkle(slot[0], slot[1] - 6); delivered(a.u, pi); });
+      sfx.pop(); board.timer = 0.35; return;
+    }
+    if (!pl.waiting.length) { board = null; return; }
+    const ci = train.cars.findIndex(c => c.units.length + (c.pending || 0) < SEATS);
+    if (ci < 0) { board = null; return; }
+    const slot = pl.slots[0], u = pl.waiting.shift(), car = train.cars[ci], c = veh[ci + 1].c;
+    car.pending = (car.pending || 0) + 1;
+    hop(slot[0], slot[1], c.x, c.y, u, () => { car.pending--; if (train.cars.includes(car)) car.units.push(u); });
+    sfx.pop(); board.timer = 0.35; return;
+  }
+  board = null;
+}
+function delivered(u, pi) {
+  if (!goal || levelBusy) return;
+  if (u.kind === goal.kind && u.from === goal.from && pi === goal.to) {
+    goal.done++; sfx.tick();
+    if (goal.done >= goal.n) completeLevel();
+  }
+}
+
+// ------------------------------------------------------------- actions
+function setControl(c) {
+  if (c === 'fwd' && distToEnd(1) < 1) { say('sayEnd'); sfx.bump(); shake('bFwd'); return; }
+  if (c === 'back' && distToEnd(-1) < 1) { say('sayEnd'); sfx.bump(); shake('bBack'); return; }
+  if (c === 'fwd' && !train.started) { train.started = true; say('sayStart'); sfx.horn(); }
+  if (c !== 'stop') { cam.follow = true; cam.target = null; }
+  train.control = c; updateButtons();
+}
+function addCarriage() {
+  if (Math.abs(train.v) > 0.5) { say('sayStopFirst'); sfx.no(); shake('bPlus'); return; }
+  if (train.cars.length >= MAXCARS) { say('sayTooMany'); sfx.no(); shake('bPlus'); return; }
+  const snap = { route: train.route.slice(), head: train.head };
+  train.cars.push({ units: [] });
+  if (!extendTail()) { train.cars.pop(); train.route = snap.route; train.head = snap.head; say('sayNoRoom'); sfx.no(); shake('bPlus'); return; }
+  trimRoute(); veh = vehicles(); train.served = -1;
+  const v = veh[veh.length - 1].c; sparkle(v.x, v.y);
+  sfx.add(); say('sayCarriageAdded'); settings.carriages = train.cars.length; save();
+}
+function removeCarriage() {
+  if (Math.abs(train.v) > 0.5) { say('sayStopFirst'); sfx.no(); shake('bMinus'); return; }
+  if (!train.cars.length) { say('sayNoCarriage'); sfx.no(); shake('bMinus'); return; }
+  const v = veh[veh.length - 1].c; sparkle(v.x, v.y);
+  const gone = train.cars.pop();
+  // cargo/people in a removed carriage go back to where they came from
+  gone.units.forEach(u => { const p = places[u.from]; if (p.waiting.length < 5) p.waiting.push(u); });
+  trimRoute(); veh = vehicles(); train.served = -1; board = null;
+  sfx.remove(); say('sayCarriageRemoved'); settings.carriages = train.cars.length; save();
+}
+function flipSwitch(nid) {
+  const n = nodes[nid];
+  if (edgeLocked(n.legs[1])) { n.shake = 0.4; sfx.no(); say('sayClosed'); return; }
+  if (isLocked(nid)) { n.shake = 0.4; sfx.no(); say('sayLocked'); return; }
+  n.state ^= 1; sfx.click(); n.shake = 0.2;
+}
+
+// -------------------------------------------------------------- update
+let time = 0;
+function capFor(d, margin) { return Math.sqrt(2 * DEC * Math.max(0, d - margin)); }
+function update(dt) {
+  time += dt;
+  crossings.forEach((c, ci) => {
+    c.trainD = distToTrackPoint(c.e, c.s);
+    const was = c.closed;
+    c.closed = c.trainD.d < CLOSE_D;
+    if (c.closed && !was) sfx.ding();
+    c.bar = clamp(c.bar + (c.closed ? dt * 2.5 : -dt * 1.5), 0, 1);
+    c.blink += dt;
+    c.occupied = cars.some(car => stopLines[car.p].some(sl => sl.ci === ci && (car.s - sl.s + carPaths[car.p].len) % carPaths[car.p].len < sl.exit - sl.s + CAR_HALF));
+  });
+  const target = train.control === 'fwd' ? VF : train.control === 'back' ? -VB : 0;
+  if (train.v < target) train.v = Math.min(target, train.v + (train.v < 0 ? DEC : ACC) * dt);
+  else if (train.v > target) train.v = Math.max(target, train.v - (train.v > 0 ? DEC : ACC) * dt);
+  let carBlock = false;
+  if (train.v > 0) {
+    const d = distToEnd(1); train.v = Math.min(train.v, capFor(d, 0.3)); if (d < 0.5) { train.v = 0; endReached(); }
+    crossings.forEach(c => { if (c.occupied && c.trainD.dir === 1) { const cap = capFor(c.trainD.d, 18); if (cap < train.v) { train.v = cap; carBlock = true; } } });
+  }
+  if (train.v < 0) {
+    const d = distToEnd(-1); train.v = Math.max(train.v, -capFor(d, 0.3)); if (d < 0.5) { train.v = 0; endReached(); }
+    crossings.forEach(c => { if (c.occupied && c.trainD.dir === -1) { const cap = capFor(c.trainD.d, 18); if (cap < -train.v) { train.v = -cap; carBlock = true; } } });
+  }
+  if (carBlock && Math.abs(train.v) < 3) say('sayCarOnTrack', null, 15);
+  if (train.v !== 0 && moveTrain(train.v * dt)) { train.v = 0; endReached(); }
+  veh = vehicles();
+  // choo-choo (4 puffs per wheel turn), rumble, clickety-clack
+  const sp = Math.abs(train.v), sf = sp / VF;
+  updateRumble(sf);
+  if (sp > 2) {
+    train.chuffT -= dt;
+    if (train.chuffT <= 0) { train.chuffN++; chuff([0.3, 0.13, 0.22, 0.12][train.chuffN % 4] * (0.6 + 0.4 * sf), sf); train.chuffT = (12 / sp) * rr(0.9, 1.1); }
+    train.joint += sp * dt;
+    if (train.joint > 64) { train.joint -= 64; railClick(0.12 * sf + 0.03); setTimeout(() => railClick(0.1 * sf + 0.03), 14 / sp * 1000); }
+  } else train.chuffT = 0;
+  if (sp > 1 && Math.random() < dt * (3 + sp / 6)) {
+    const e = veh[0], a = Math.atan2(e.f.y - e.b.y, e.f.x - e.b.x);
+    puffs.push({ x: e.c.x + Math.cos(a) * 6, y: e.c.y + Math.sin(a) * 6, r: 2, life: 1.2 });
+  }
+  if (Math.random() < dt * 2) puffs.push({ x: 845, y: 200, r: 2, life: 1.6 });                  // factory chimney
+  if (engineFixed() && Math.random() < dt * 1.5) puffs.push({ x: 776, y: 760, r: 1.5, life: 1 }); // repaired engine
+  // places
+  train.stopT = sp < 0.01 ? train.stopT + dt : 0;
+  let here = -1;
+  places.forEach((pl, pi) => { if (placeOpen(pi) && veh.some(v => inZone(pl, v.c))) here = pi; });
+  if (here < 0) train.served = -1;
+  else if (train.stopT > 0.4 && train.served !== here && !board) { train.served = here; startBoarding(here); }
+  stepBoarding(dt);
+  places.forEach((pl, pi) => { pl.timer -= dt; if (pl.timer <= 0) { pl.timer = goal && goal.from === pi ? rr(2.5, 4) : rr(14, 24); spawnAt(pi); } });
+  // road cars
+  cars.forEach(car => {
+    const p = carPaths[car.p], L = p.len; let lim = car.vmax, waiting = false, gapAhead = Infinity;
+    cars.forEach(o => { if (o !== car && o.p === car.p) gapAhead = Math.min(gapAhead, (o.s - car.s + L) % L); });
+    stopLines[car.p].forEach(sl => {
+      const ahead = (sl.s - car.s + L) % L, c = crossings[sl.ci];
+      if (ahead > 40) return;
+      const noRoom = gapAhead < ahead + (sl.exit - sl.s) + 16;
+      if (c.closed || c.bar > 0.02 || noRoom) { lim = Math.min(lim, Math.max(0, ahead - 0.5) * 4); if (c.closed) waiting = true; }
+    });
+    if (gapAhead < 20) lim = Math.min(lim, Math.max(0, gapAhead - 15) * 4);
+    car.v += clamp(lim - car.v, -140 * dt, 30 * dt);
+    car.s = (car.s + car.v * dt) % L;
+    if (waiting && car.v < 1 && !car.waited) { car.waited = true; say('sayCarsWaiting', null, 30); }
+    if (!waiting) car.waited = false;
+  });
+  for (let i = hops.length - 1; i >= 0; i--) { const h = hops[i]; h.t += dt / h.dur; if (h.t >= 1) { hops.splice(i, 1); h.done && h.done(); } }
+  for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; p.life -= dt; p.r += dt * 3; p.x += dt * 4; p.y -= dt * 6; if (p.life <= 0) puffs.splice(i, 1); }
+  for (let i = sparks.length - 1; i >= 0; i--) { const p = sparks[i]; p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.life <= 0) sparks.splice(i, 1); }
+  for (let i = confetti.length - 1; i >= 0; i--) { const p = confetti[i]; p.life -= dt; p.sx += p.vx * dt; p.sy += p.vy * dt; if (p.life <= 0 || p.sy > 1.1) confetti.splice(i, 1); }
+  nodes.forEach(n => { if (n.shake) n.shake = Math.max(0, n.shake - dt); });
+  followCam(dt);
+}
+function endReached() {
+  if (train.control === 'stop') return;
+  train.control = 'stop'; updateButtons(); sfx.bump();
+  if (veh.every(v => v.c.e === 11)) say('sayDepot'); else say('sayEnd');
+}
+
+// -------------------------------------------------------------- camera
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cam = { x: 0, y: 0, z: 2, zMin: 0.5, zMax: 12, dpr: 1, follow: true, init: false, target: null };
+function clampCam() {
+  const vw = cv.width / cam.z, vh = cv.height / cam.z;
+  cam.x = vw >= W ? (W - vw) / 2 : clamp(cam.x, 0, W - vw);
+  cam.y = vh >= H ? (H - vh) / 2 : clamp(cam.y, 0, H - vh);
+}
+function zoomAt(f, sx, sy) {
+  const wx = cam.x + sx / cam.z, wy = cam.y + sy / cam.z;
+  cam.z = clamp(cam.z * f, cam.zMin, cam.zMax);
+  cam.x = wx - sx / cam.z; cam.y = wy - sy / cam.z; clampCam();
+}
+function followCam(dt) {
+  if (!cv.width) return;
+  let fx, fy;
+  if (cam.target) { fx = cam.target.x; fy = cam.target.y; cam.target.t -= dt; if (cam.target.t <= 0) { cam.target = null; cam.follow = true; updateButtons(); } }
+  else if (cam.follow) { fx = veh[0].c.x; fy = veh[0].c.y; } else return;
+  const tx = fx - cv.width / cam.z / 2, ty = fy - cv.height / cam.z / 2, k = Math.min(1, dt * 3);
+  cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k; clampCam();
+}
+function fit() {
+  const st = document.getElementById('stage');
+  cam.dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(st.clientWidth * cam.dpr); cv.height = Math.round(st.clientHeight * cam.dpr);
+  cv.style.width = st.clientWidth + 'px'; cv.style.height = st.clientHeight + 'px';
+  cam.zMin = Math.min(cv.width / W, cv.height / H); cam.zMax = 10 * cam.dpr;
+  if (!cam.init && cv.width > 200 && cv.height > 150) { cam.init = true; cam.z = clamp(cv.width / 460, cam.zMin, cam.zMax); const e = veh[0].c; cam.x = e.x - cv.width / cam.z / 2; cam.y = e.y - cv.height / cam.z / 2; }
+  cam.z = clamp(cam.z, cam.zMin, cam.zMax); clampCam();
+}
+
+// -------------------------------------------------------------- render
+const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
+function R(g, x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); }
+function disc(g, cx, cy, r, c) { g.fillStyle = c; for (let y = -r; y <= r; y++) { const w = Math.floor(Math.sqrt(r * r + r * 0.6 - y * y)); if (w >= 0) g.fillRect(Math.round(cx - w), Math.round(cy + y), 2 * w + 1, 1); } }
+const inRect = (x, y, r, m = 0) => x >= r[0] - m && x <= r[0] + r[2] + m && y >= r[1] - m && y <= r[1] + r[3] + m;
+function house(g, x, y, w, h, wall, roof) {
+  R(g, x + 2, y + 2, w, h, 'rgba(0,0,0,.2)'); R(g, x, y, w, h, wall);
+  const rh = Math.round(Math.min(h * 0.45, 12)); R(g, x - 1, y, w + 2, rh, roof);
+  for (let i = 1; i < rh; i += 2) R(g, x - 1, y + i, w + 2, 1, 'rgba(0,0,0,.12)');
+  R(g, x + Math.round(w / 2) - 2, y + h - 5, 4, 5, '#5c3d2e');
+  for (let wx = x + 3; wx < x + w - 4; wx += 8) if (Math.abs(wx - (x + w / 2)) > 4) R(g, wx, y + rh + 2, 3, 3, '#bde0fe');
+}
+function stubRails(g, x0, y, len) { for (let x = x0; x < x0 + len; x++) { if (x % 4 === 0) R(g, x, y - 5, 2, 11, '#6d4c33'); R(g, x, y - 3, 1, 1, '#e3e7ee'); R(g, x, y + 3, 1, 1, '#e3e7ee'); R(g, x, y - 2, 1, 1, '#5a5f68'); R(g, x, y + 4, 1, 1, '#5a5f68'); } }
+function buildBackground() {
+  const g = bg.getContext('2d'), rnd = mulberry32(42), img = g.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const r = rnd(), c = r < 0.07 ? [104, 176, 74] : r < 0.13 ? [146, 212, 110] : [126, 198, 90];
+    img.data[i * 4] = c[0]; img.data[i * 4 + 1] = c[1]; img.data[i * 4 + 2] = c[2]; img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  PONDS.forEach(([x, y, r]) => { disc(g, x, y, r + 2, '#4d8fb8'); disc(g, x, y, r, '#5fa8d3'); disc(g, x - r / 4, y - r / 4, Math.round(r / 2), '#7cc6ea'); });
+  R(g, FIELD[0], FIELD[1], FIELD[2], FIELD[3], '#c9a227'); for (let y = FIELD[1]; y < FIELD[1] + FIELD[3]; y += 4) R(g, FIELD[0], y, FIELD[2], 1, '#a7841c');
+  ROADS.forEach(r => R(g, r[0], r[1], r[2], r[3], '#585d6b'));
+  disc(g, 630, 420, 16, '#585d6b'); disc(g, 630, 420, 2, '#7ec65a');
+  for (let y = 0; y < H; y += 10) R(g, 1039, y, 2, 5, '#f1f1f1');
+  for (let x = 2; x < 612; x += 10) R(g, x, 419, 5, 2, '#f1f1f1');
+  R(g, 1026, 0, 1, H, '#43474f'); R(g, 1053, 0, 1, H, '#43474f'); R(g, 0, 406, 622, 1, '#43474f'); R(g, 0, 433, 622, 1, '#43474f');
+  // depot shed (under the track so the rails show inside) + repair stub
+  R(g, SHED[0] + 2, SHED[1] + 2, SHED[2], SHED[3], 'rgba(0,0,0,.2)');
+  R(g, SHED[0], SHED[1], SHED[2], SHED[3], '#9c4a2f'); R(g, SHED[0] + 2, SHED[1] + 5, SHED[2] - 2, SHED[3] - 10, '#3d2b24');
+  for (let x = SHED[0]; x < SHED[0] + SHED[2]; x += 6) R(g, x, SHED[1], 1, 5, '#7d3a24');
+  R(g, STUB[0] - 2, STUB[1] - 6, STUB[2] + 4, 13, '#b8a27f'); stubRails(g, STUB[0], STUB[1], STUB[2]);
+  const onRoad = (x, y) => ROADS.some(r => inRect(x, y, r));
+  const tan = (P, i) => { const a = P[Math.max(0, i - 2)], b = P[Math.min(P.length - 1, i + 2)], l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / l, (b.y - a.y) / l]; };
+  edges.forEach(ed => ed.path.pts.forEach(p => { if (!onRoad(p.x, p.y)) R(g, p.x - 5, p.y - 5, 11, 11, '#b8a27f'); }));
+  edges.forEach(ed => ed.path.pts.forEach(p => { if (!onRoad(p.x, p.y) && rnd() < 0.5) R(g, p.x - 5 + rnd() * 10, p.y - 5 + rnd() * 10, 1, 1, '#9c8668'); }));
+  crossings.forEach(c => c.horiz ? R(g, c.road[0], c.y - 6, c.road[2], 13, '#8d8f98') : R(g, c.x - 6, c.road[1], 13, c.road[3], '#8d8f98'));
+  edges.forEach(ed => { const P = ed.path.pts; for (let i = 0; i < P.length; i += 4) { const [tx, ty] = tan(P, i); if (onRoad(P[i].x, P[i].y)) continue; for (let k = -5; k <= 5; k++) { R(g, P[i].x - ty * k, P[i].y + tx * k, 1, 1, '#6d4c33'); R(g, P[i].x - ty * k + tx, P[i].y + tx * k + ty, 1, 1, '#6d4c33'); } } });
+  edges.forEach(ed => { const P = ed.path.pts; P.forEach((p, i) => { const [tx, ty] = tan(P, i); for (const k of [-3, 3]) R(g, p.x - ty * k, p.y + tx * k + 1, 1, 1, '#5a5f68'); }); });
+  edges.forEach(ed => { const P = ed.path.pts; P.forEach((p, i) => { const [tx, ty] = tan(P, i); for (const k of [-3, 3]) R(g, p.x - ty * k, p.y + tx * k, 1, 1, '#e3e7ee'); }); });
+  [7, 9, 10, 11, 12].forEach(ei => { const P = edges[ei].path.pts, a = P[P.length - 4], b = P[P.length - 1], l = Math.hypot(b.x - a.x, b.y - a.y), tx = (b.x - a.x) / l, ty = (b.y - a.y) / l;
+    for (let k = -5; k <= 5; k++) for (let j = 0; j < 3; j++) R(g, b.x + tx * (j + 1) - ty * k, b.y + ty * (j + 1) + tx * k, 1, 1, (Math.abs(k) >> 1) % 2 ? '#ffffff' : '#e63946'); });
+  // platforms and buildings
+  places.forEach(pl => { const p = pl.plat, tx = (pl.zone[0] + pl.zone[2]) / 2, ty = (pl.zone[1] + pl.zone[3]) / 2;
+    R(g, p[0], p[1], p[2], p[3], pl.kind === 'station' ? '#d9c9a8' : '#a89f91');
+    if (pl.kind !== 'depot') { if (p[2] > p[3]) R(g, p[0], ty > p[1] ? p[1] + p[3] - 1 : p[1], p[2], 1, '#ffd60a'); else R(g, tx > p[0] ? p[0] + p[2] - 1 : p[0], p[1], 1, p[3], '#ffd60a'); }
+    const h = pl.house; if (!h) return;
+    if (pl.kind === 'station') { house(g, h[0], h[1], h[2], h[3], '#f8edeb', pl.color); R(g, h[0] + h[2] / 2 - 4, h[1] - 6, 8, 6, pl.color); R(g, h[0] + h[2] / 2 - 2, h[1] - 5, 4, 4, '#fff'); }
+    else if (pl.kind === 'factory') { R(g, h[0] + 2, h[1] + 2, h[2], h[3], 'rgba(0,0,0,.2)'); R(g, h[0], h[1], h[2], h[3], '#ced4da');
+      for (let x = h[0]; x < h[0] + h[2]; x += 12) { R(g, x, h[1], 12, 4, '#fb8500'); R(g, x, h[1] + 4, 6, 4, '#fb8500'); }
+      for (let x = h[0] + 6; x < h[0] + h[2] - 6; x += 12) R(g, x, h[1] + 14, 6, 6, '#495057');
+      R(g, 840, 200, 10, 20, '#9c4a2f'); R(g, 840, 200, 10, 2, '#6d2e1a'); }
+    else if (pl.kind === 'mine') { disc(g, h[0] + 17, h[1] + 17, 18, '#6c757d'); disc(g, h[0] + 15, h[1] + 15, 13, '#8d99ae'); R(g, h[0] + 9, h[1] + 12, 14, 16, '#212529'); R(g, h[0] + 7, h[1] + 10, 18, 3, '#9c6b3f'); R(g, h[0] + 7, h[1] + 10, 3, 18, '#9c6b3f'); R(g, h[0] + 22, h[1] + 10, 3, 18, '#9c6b3f'); }
+    else if (pl.kind === 'farm') { R(g, h[0] + 2, h[1] + 2, h[2], h[3], 'rgba(0,0,0,.2)'); R(g, h[0], h[1], h[2], h[3], '#bc4749'); R(g, h[0], h[1], h[2], 9, '#6a040f'); R(g, h[0] + 12, h[1] + 14, 10, 12, '#f2e8cf'); R(g, h[0] + 16, h[1] + 14, 1, 12, '#bc4749'); }
+  });
+  for (let i = 0; i < 4; i++) disc(g, 520 + i * 10, 104, 3, '#e9c46a');
+  [[1236, 612, 7], [1250, 600, 5], [1246, 626, 6], [1262, 614, 4], [1204, 620, 4]].forEach(([x, y, r]) => { disc(g, x, y, r, '#8d99ae'); disc(g, x - 1, y - 1, r - 2, '#adb5bd'); });
+  // procedurally placed houses, trees and flowers (never on tracks/roads)
+  const blocks = [...ROADS, SHED, FIELD, [STUB[0] - 4, STUB[1] - 8, STUB[2] + 8, 18], [1196, 590, 76, 44], [0, 0, 150, 40], [836, 190, 20, 30], [510, 96, 50, 16]];
+  places.forEach(pl => { blocks.push(pl.plat); if (pl.house) blocks.push(pl.house); });
+  PONDS.forEach(([x, y, r]) => blocks.push([x - r, y - r, 2 * r, 2 * r]));
+  const trackNear = (x, y, m) => edges.some(ed => ed.path.pts.some((p, i) => i % 3 === 0 && Math.abs(p.x - x) < m && Math.abs(p.y - y) < m && Math.hypot(p.x - x, p.y - y) < m));
+  const free = (x, y, w, h, m) => !blocks.some(r => x + w > r[0] - m && x < r[0] + r[2] + m && y + h > r[1] - m && y < r[1] + r[3] + m)
+    && !nodes.some(n => n.badge && Math.hypot(n.badge.x - x - w / 2, n.badge.y - y - h / 2) < 20 + w / 2)
+    && !trackNear(x + w / 2, y + h / 2, Math.max(w, h) / 2 + 9);
+  const roofs = ['#e76f51', '#457b9d', '#2a9d8f', '#9d4edd', '#f4a261', '#e63946', '#3a86ff', '#6d597a'];
+  const walls = ['#ffe5d9', '#fefae0', '#f1faee', '#fff1e6'];
+  let nh = 0;
+  for (let i = 0; i < 3000 && nh < 60; i++) {
+    const w = 16 + ((rnd() * 4) | 0) * 2, h = 14 + ((rnd() * 3) | 0) * 2, x = Math.round(8 + rnd() * (W - 30)), y = Math.round(36 + rnd() * (H - 56));
+    if (!free(x, y, w, h, 6)) continue;
+    house(g, x, y, w, h, walls[nh % 4], roofs[nh % roofs.length]); blocks.push([x, y, w, h]); nh++;
+  }
+  const trees = [];
+  for (let i = 0; i < 6000 && trees.length < 260; i++) { const x = 6 + rnd() * (W - 12), y = 10 + rnd() * (H - 16); if (free(x - 6, y - 6, 12, 12, 1) && trees.every(tr => Math.abs(tr[0] - x) > 10 || Math.abs(tr[1] - y) > 10)) trees.push([x, y, 4 + (rnd() * 3 | 0)]); }
+  trees.sort((a, b) => a[1] - b[1]).forEach(([x, y, r]) => { disc(g, x + 2, y + 3, r, 'rgba(0,0,0,.18)'); R(g, x - 1, y + r - 1, 2, 4, '#6d4c33'); disc(g, x, y, r, '#2d6a4f'); disc(g, x - 1, y - 1, r - 2, '#40916c'); R(g, x - 2, y - 2, 1, 1, '#74c69d'); });
+  for (let i = 0; i < 1500; i++) { const x = rnd() * W, y = rnd() * H; if (free(x, y, 1, 1, 1)) R(g, x, y, 1, 1, ['#ffffff', '#ffd6e0', '#fff3b0', '#cdb4db'][i % 4]); }
+}
+buildBackground();
+
+// 5x5 pixel glyphs for the goal panel (no letters needed)
+const GLYPH = {
+  station: ['..#..', '.###.', '#####', '.#.#.', '.###.'], factory: ['#...#', '#.#.#', '#####', '#####', '#####'],
+  mine: ['.###.', '#.#.#', '..#..', '..#..', '..#..'], farm: ['#.#.#', '.###.', '..#..', '..#..', '..#..'],
+  depot: ['.###.', '#####', '#...#', '#...#', '#...#'], person: ['.###.', '.###.', '..#..', '#####', '.#.#.'],
+  coal: ['.##..', '####.', '#####', '.####', '..##.'], parts: ['.#.#.', '#####', '##.##', '#####', '.#.#.'],
+  wheat: ['#.#.#', '.###.', '..#..', '..#..', '..#..'], arrow: ['..#..', '...#.', '#####', '...#.', '..#..'],
+  lock: ['.###.', '#...#', '#####', '##.##', '#####']
+};
+function glyph(name, x, y, s, color) { ctx.fillStyle = color; GLYPH[name].forEach((row, j) => { for (let i = 0; i < 5; i++) if (row[i] === '#') ctx.fillRect(x + i * s, y + j * s, s, s); }); }
+function drawUnit(u, x, y, bounce) {
+  if (u.kind === 'person') { const b = bounce ? Math.round(Math.abs(Math.sin(time * 6 + x))) : 0; R(ctx, x - 1, y - 1 - b, 3, 4, u.color); R(ctx, x - 1, y - 4 - b, 3, 3, PEOPLE_SKIN); R(ctx, x - 1, y - 4 - b, 3, 1, '#4a3728'); }
+  else if (u.kind === 'coal') { R(ctx, x - 2, y - 3, 5, 4, '#222'); R(ctx, x - 1, y - 3, 2, 1, '#555'); }
+  else if (u.kind === 'parts') { R(ctx, x - 2, y - 4, 5, 5, '#adb5bd'); R(ctx, x - 1, y - 3, 3, 3, '#495057'); R(ctx, x, y - 2, 1, 1, '#adb5bd'); }
+  else { R(ctx, x - 1, y - 5, 3, 6, '#e9c46a'); R(ctx, x - 2, y - 5, 5, 2, '#c9a227'); R(ctx, x - 1, y - 2, 3, 1, '#9c6b3f'); }
+}
+function drawEngine(body, cab, boiler) {
+  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(-8, -3, 18, 10);
+  ctx.fillStyle = body; ctx.fillRect(-9, -5, 18, 10);
+  ctx.fillStyle = boiler; ctx.fillRect(-1, -3, 10, 6); ctx.fillStyle = 'rgba(255,255,255,.15)'; ctx.fillRect(-1, -3, 10, 1);
+  ctx.fillStyle = '#ffd166'; ctx.fillRect(1, -3, 1, 6); ctx.fillRect(5, -3, 1, 6);
+  ctx.fillStyle = '#111'; ctx.fillRect(5, -1.5, 3, 3);
+  ctx.fillStyle = cab; ctx.fillRect(-8, -4, 7, 8);
+  ctx.fillStyle = '#fff3b0'; ctx.fillRect(9, -1, 1, 2);
+}
+function rotDraw(cx, cy, a, fn) { ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); fn(); ctx.restore(); }
+let panelRect = [0, 0, 0, 0];
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#2b2d42'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(cam.z, 0, 0, cam.z, Math.round(-cam.x * cam.z), Math.round(-cam.y * cam.z));
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(bg, 0, 0);
+  // closed spurs: dim the track and place a barrier at the entrance
+  [7, 9, 10, 12].forEach(e => {
+    if (!edgeLocked(e)) return;
+    const P = edges[e].path; ctx.fillStyle = 'rgba(43,45,66,.45)';
+    for (let s = 14; s < P.len; s += 3) { const p = pathAt(P, s); ctx.fillRect(Math.round(p.x) - 6, Math.round(p.y) - 6, 12, 12); }
+    const p = pathAt(P, 24), q = pathAt(P, 27), a = Math.atan2(q.y - p.y, q.x - p.x);
+    rotDraw(p.x, p.y, a, () => { for (let k = -8, i = 0; k < 8; k += 4, i++) { ctx.fillStyle = i % 2 ? '#fff' : '#e63946'; ctx.fillRect(-1.5, k, 3, 4); } });
+  });
+  places.forEach((pl, pi) => { if (!placeOpen(pi) && pl.house) { ctx.fillStyle = 'rgba(43,45,66,.5)'; ctx.fillRect(pl.house[0] - 2, pl.house[1] - 7, pl.house[2] + 4, pl.house[3] + 9); } });
+  // switch indicators
+  switches.forEach(nid => {
+    const n = nodes[nid], closedLeg = edgeLocked(n.legs[1]), st = closedLeg ? 0 : n.state, leg = n.legs[st], P = edges[leg].path, rev = edges[leg].a !== nid;
+    for (let s = 4; s < 34; s += 2) { const p = pathAt(P, rev ? P.len - s : s); R(ctx, p.x - 1, p.y - 1, 2, 2, '#ffd60a'); }
+    const q = pathAt(P, rev ? P.len - 30 : 30), a = Math.atan2(q.y - n.y, q.x - n.x), locked = closedLeg || isLocked(nid);
+    const bx = n.badge.x + (n.shake ? Math.sin(n.shake * 60) * 2 : 0), by = n.badge.y;
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.arc(bx + 1, by + 1, 10, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(bx, by, 10, 0, 7); ctx.fill();
+    ctx.fillStyle = locked ? '#8d99ae' : '#2a9d8f'; ctx.beginPath(); ctx.arc(bx, by, 8, 0, 7); ctx.fill();
+    if (closedLeg) glyph('lock', bx - 5, by - 5, 2, '#fff');
+    else rotDraw(bx, by, a, () => { ctx.fillStyle = '#fff'; ctx.fillRect(-5, -1.5, 7, 3); ctx.beginPath(); ctx.moveTo(6.5, 0); ctx.lineTo(1, -5); ctx.lineTo(1, 5); ctx.fill(); });
+  });
+  // goal markers: pulsing frames at the source (yellow) and target (green)
+  if (goal && !levelBusy) [goal.from, goal.to].forEach((pi, j) => {
+    const z = places[pi].zone, r = 6 + Math.sin(time * 4) * 2;
+    ctx.strokeStyle = j ? '#06d6a0' : '#ffd60a'; ctx.lineWidth = 2; ctx.strokeRect(z[0] - r, z[1] - r, z[2] - z[0] + 2 * r, z[3] - z[1] + 2 * r);
+  });
+  places.forEach(pl => pl.waiting.forEach((u, i) => drawUnit(u, pl.slots[i][0], pl.slots[i][1], u.kind === 'person')));
+  // repair stub: broken engine (grey, sparks) or fixed (green, smoke)
+  rotDraw(770, STUB[1], 0, () => engineFixed() ? drawEngine('#2a9d8f', '#1b6b61', '#2b2d42') : drawEngine('#8d8f98', '#5a5f68', '#495057'));
+  rotDraw(746, STUB[1], 0, () => { ctx.fillStyle = engineFixed() ? '#ffd166' : '#6c757d'; ctx.fillRect(-7, -4.5, 14, 9); ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(-6, -3.5, 12, 7); });
+  if (!engineFixed() && Math.floor(time * 2) % 3 === 0) { R(ctx, 778, STUB[1] - 9, 2, 2, '#ffd60a'); R(ctx, 781, STUB[1] - 7, 1, 1, '#ff595e'); }
+  // crossings: half barriers on the incoming lanes + lights
+  crossings.forEach(c => {
+    const on = Math.floor(c.blink * 3) % 2, k = c.bar, rd = c.road, L1 = c.closed ? (on ? '#ff2020' : '#550000') : '#333', L2 = c.closed ? (on ? '#550000' : '#ff2020') : '#333';
+    if (c.horiz) {
+      const w = Math.round(rd[2] / 2 * k);
+      R(ctx, rd[0], c.y - 14, w, 2, '#e63946'); R(ctx, rd[0] + (w >> 2), c.y - 14, w >> 2, 2, '#fff'); R(ctx, rd[0] + 3 * (w >> 2), c.y - 14, w >> 2, 2, '#fff');
+      R(ctx, rd[0] + rd[2] - w, c.y + 12, w, 2, '#e63946'); R(ctx, rd[0] + rd[2] - 2 * (w >> 2), c.y + 12, w >> 2, 2, '#fff'); R(ctx, rd[0] + rd[2] - w, c.y + 12, w >> 2, 2, '#fff');
+      R(ctx, rd[0] - 4, c.y - 16, 3, 3, L1); R(ctx, rd[0] + rd[2] + 1, c.y + 12, 3, 3, L2);
+    } else {
+      const h = Math.round(rd[3] / 2 * k);
+      R(ctx, c.x - 14, rd[1] + rd[3] - h, 2, h, '#e63946'); R(ctx, c.x - 14, rd[1] + rd[3] - 2 * (h >> 2), 2, h >> 2, '#fff'); R(ctx, c.x - 14, rd[1] + rd[3] - h, 2, h >> 2, '#fff');
+      R(ctx, c.x + 12, rd[1], 2, h, '#e63946'); R(ctx, c.x + 12, rd[1] + (h >> 2), 2, h >> 2, '#fff'); R(ctx, c.x + 12, rd[1] + 3 * (h >> 2), 2, h >> 2, '#fff');
+      R(ctx, c.x - 16, rd[1] + rd[3] + 1, 3, 3, L1); R(ctx, c.x + 12, rd[1] - 4, 3, 3, L2);
+    }
+  });
+  cars.forEach(car => {
+    const P = carPaths[car.p], p = pathAt(P, car.s), q = pathAt(P, (car.s + 3) % P.len), a = Math.atan2(q.y - p.y, q.x - p.x);
+    if (p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) return;
+    rotDraw(p.x, p.y, a, () => { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(-5, -3, 12, 8); ctx.fillStyle = car.color; ctx.fillRect(-6, -4, 12, 8); ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(-3, -3, 5, 6); ctx.fillStyle = '#bde0fe'; ctx.fillRect(2, -3, 2, 6); ctx.fillStyle = '#fff3b0'; ctx.fillRect(5, -4, 1, 2); ctx.fillRect(5, 2, 1, 2); });
+  });
+  // train
+  for (let i = 1; i < veh.length; i++) R(ctx, (veh[i - 1].b.x + veh[i].f.x) / 2 - 1, (veh[i - 1].b.y + veh[i].f.y) / 2 - 1, 2, 2, '#222');
+  for (let i = veh.length - 1; i >= 0; i--) {
+    const v = veh[i], a = Math.atan2(v.f.y - v.b.y, v.f.x - v.b.x);
+    if (v.kind === 'eng') rotDraw(v.c.x, v.c.y, a, () => { drawEngine('#d62828', '#9d0208', '#2b2d42'); ctx.fillStyle = '#ffd166'; ctx.fillRect(9, -5, 1, 2); ctx.fillRect(9, 3, 1, 2); });
+    else { const car = train.cars[v.k], col = WAGON_COLORS[v.k % WAGON_COLORS.length]; rotDraw(v.c.x, v.c.y, a, () => {
+      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(-6, -3, 14, 9);
+      ctx.fillStyle = col; ctx.fillRect(-7, -4.5, 14, 9);
+      ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(-6, -3.5, 12, 7);
+      car && car.units.forEach((u, j) => { const x = -5 + j * 4; if (u.kind === 'person') { ctx.fillStyle = u.color; ctx.fillRect(x, -1.5, 3, 3); ctx.fillStyle = PEOPLE_SKIN; ctx.fillRect(x, -1.5, 3, 1); } else { ctx.fillStyle = CARGO_COLOR[u.kind]; ctx.fillRect(x, -2, 3, 4); } });
+    }); }
+  }
+  for (let x = SHED[0] + 8; x < SHED[0] + SHED[2]; x += 14) { R(ctx, x, SHED[1], 8, 4, '#7d3a24'); R(ctx, x, SHED[1] + SHED[3] - 4, 8, 4, '#7d3a24'); }
+  puffs.forEach(p => { ctx.globalAlpha = Math.max(0, p.life / 1.2) * 0.8; ctx.fillStyle = '#f8f9fa'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); });
+  ctx.globalAlpha = 1;
+  hops.forEach(h => { const k = Math.min(1, h.t); drawUnit(h.unit, h.fx + (h.tx - h.fx) * k, h.fy + (h.ty - h.fy) * k - Math.sin(Math.PI * k) * 10, false); });
+  sparks.forEach(p => R(ctx, p.x, p.y, 2, 2, '#ffd60a'));
+  // screen-space goal panel: [level] [from] -> [cargo] -> [to]  [progress]
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (goal) {
+    const s = Math.round(2.6 * cam.dpr), box = 7 * s, gap = 2 * s, x0 = 8 * cam.dpr, y0 = 8 * cam.dpr;
+    const w = gap + 6 * s + gap + 5 * (box + gap) + gap + goal.n * 5 * s + gap;
+    ctx.fillStyle = 'rgba(29,31,51,.8)'; ctx.fillRect(x0, y0, w, box + 2 * gap);
+    panelRect = [x0, y0, w, box + 2 * gap];
+    let x = x0 + gap; const y = y0 + gap;
+    ctx.fillStyle = '#ffd60a'; ctx.font = 'bold ' + Math.round(box * 0.85) + 'px system-ui,sans-serif'; ctx.textBaseline = 'middle';
+    ctx.fillText(goal.level ? String(goal.level) : '★', x, y + box / 2 + s * 0.3); x += 6 * s + gap;
+    const pbox = (pi) => { const pl = places[pi]; ctx.fillStyle = pl.color; ctx.fillRect(x, y, box, box); glyph(pl.kind, x + s, y + s, s, '#fff'); x += box + gap; };
+    pbox(goal.from); glyph('arrow', x + s, y + s, s, '#fff'); x += box + gap;
+    ctx.fillStyle = '#fff'; ctx.fillRect(x, y, box, box);
+    glyph(goal.kind, x + s, y + s, s, goal.kind === 'person' ? places[goal.to].color : goal.kind === 'parts' ? '#495057' : goal.kind === 'wheat' ? '#c9a227' : '#222'); x += box + gap;
+    glyph('arrow', x + s, y + s, s, '#fff'); x += box + gap; pbox(goal.to); x += gap;
+    for (let i = 0; i < goal.n; i++) { ctx.fillStyle = i < goal.done ? '#06d6a0' : 'rgba(255,255,255,.25)'; ctx.fillRect(x, y + s * 1.5, 4 * s, 4 * s); x += 5 * s; }
+  }
+  confetti.forEach(p => { ctx.fillStyle = p.c; ctx.fillRect(p.sx * cv.width, p.sy * cv.height, 8 * cam.dpr, 10 * cam.dpr); });
+}
+
+// -------------------------------------------------------------- input / UI
+const CAR_ICON = '<rect x="0" y="7" width="10" height="5" fill="#fff"/><rect x="1" y="12" width="2" height="2" fill="#fff"/><rect x="7" y="12" width="2" height="2" fill="#fff"/>';
+const LENS = '<rect x="2" y="2" width="8" height="2" fill="#fff"/><rect x="2" y="8" width="8" height="2" fill="#fff"/><rect x="0" y="4" width="2" height="4" fill="#fff"/><rect x="10" y="4" width="2" height="4" fill="#fff"/><rect x="10" y="10" width="2" height="2" fill="#fff"/><rect x="12" y="12" width="3" height="3" fill="#fff"/>';
+const FLAGS = {
+  en: '<rect x="0" y="2" width="16" height="12" fill="#1d3f8f"/><rect x="0" y="6" width="16" height="4" fill="#fff"/><rect x="6" y="2" width="4" height="12" fill="#fff"/><rect x="0" y="7" width="16" height="2" fill="#c8102e"/><rect x="7" y="2" width="2" height="12" fill="#c8102e"/>',
+  ru: '<rect x="0" y="2" width="16" height="4" fill="#fff"/><rect x="0" y="6" width="16" height="4" fill="#0039a6"/><rect x="0" y="10" width="16" height="4" fill="#d52b1e"/>'
+};
+const ICONS = {
+  bFwd: '<polygon points="4,2 14,8 4,14" fill="#fff"/>',
+  bBack: '<polygon points="12,2 2,8 12,14" fill="#fff"/>',
+  bStop: '<polygon points="5,1 11,1 15,5 15,11 11,15 5,15 1,11 1,5" fill="#fff"/><rect x="5" y="5" width="6" height="6" fill="#e63946"/>',
+  bHorn: '<polygon points="1,6 5,6 10,2 10,14 5,10 1,10" fill="#5c3d2e"/><rect x="12" y="5" width="1" height="6" fill="#5c3d2e"/><rect x="14" y="3" width="1" height="10" fill="#5c3d2e"/>',
+  bPlus: CAR_ICON + '<rect x="10" y="3" width="6" height="2" fill="#ffd60a"/><rect x="12" y="1" width="2" height="6" fill="#ffd60a"/>',
+  bMinus: CAR_ICON + '<rect x="10" y="3" width="6" height="2" fill="#ffd60a"/>',
+  bVoice: '<rect x="3" y="2" width="8" height="9" fill="#fff"/><rect x="5" y="5" width="1" height="1" fill="#333"/><rect x="8" y="5" width="1" height="1" fill="#333"/><rect x="5" y="8" width="4" height="1" fill="#333"/><polygon points="5,11 9,11 6,14" fill="#fff"/><line id="vx" x1="1" y1="15" x2="15" y2="1" stroke="#e63946" stroke-width="2"/>',
+  bZoomIn: LENS + '<rect x="3" y="5" width="6" height="2" fill="#ffd60a"/><rect x="5" y="3" width="2" height="6" fill="#ffd60a"/>',
+  bZoomOut: LENS + '<rect x="3" y="5" width="6" height="2" fill="#ffd60a"/>',
+  bFollow: '<rect x="2" y="5" width="9" height="6" fill="#d62828"/><rect x="2" y="3" width="4" height="3" fill="#9d0208"/><rect x="9" y="2" width="2" height="3" fill="#111"/><rect x="11" y="7" width="4" height="4" fill="#2b2d42"/><rect x="3" y="11" width="3" height="3" fill="#fff"/><rect x="9" y="11" width="3" height="3" fill="#fff"/>',
+  bLang: ''
+};
+const LABELS = { bFwd: 'forward', bBack: 'backward', bStop: 'stop', bHorn: 'horn', bPlus: 'addCar', bMinus: 'removeCar', bVoice: 'voice', bZoomIn: 'zoomIn', bZoomOut: 'zoomOut', bFollow: 'follow', bLang: 'language' };
+const $ = id => document.getElementById(id);
+function applyLanguage() {
+  document.documentElement.lang = lang; document.title = t('title');
+  for (const id in ICONS) { const b = $(id); b.innerHTML = '<svg viewBox="0 0 16 16">' + (id === 'bLang' ? FLAGS[lang] : ICONS[id]) + '</svg>'; b.setAttribute('aria-label', t(LABELS[id])); b.title = t(LABELS[id]); }
+  pickVoice(); updateButtons();
+}
+function shake(id) { const b = $(id); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); }
+function pulse(id) { const b = $(id); b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); }
+function updateButtons() {
+  $('bFwd').classList.toggle('on', train.control === 'fwd'); $('bBack').classList.toggle('on', train.control === 'back'); $('bStop').classList.toggle('on', train.control === 'stop');
+  $('bVoice').classList.toggle('on', settings.voice); const vx = $('vx'); if (vx) vx.style.display = settings.voice ? 'none' : '';
+  $('bFollow').classList.toggle('on', cam.follow);
+}
+let unlocked = false;
+function unlock() { if (unlocked) return; unlocked = true; audio(); if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } setTimeout(() => sayGoal(true), 300); }
+const ACTIONS = {
+  bFwd: () => setControl('fwd'), bBack: () => setControl('back'), bStop: () => setControl('stop'),
+  bHorn: () => sfx.horn(), bPlus: addCarriage, bMinus: removeCarriage,
+  bVoice: () => { settings.voice = !settings.voice; save(); updateButtons(); if (settings.voice) say('sayVoiceOn', null, 1); else if ('speechSynthesis' in window) speechSynthesis.cancel(); },
+  bZoomIn: () => zoomAt(1.4, cv.width / 2, cv.height / 2), bZoomOut: () => zoomAt(1 / 1.4, cv.width / 2, cv.height / 2),
+  bFollow: () => { cam.follow = true; cam.target = null; updateButtons(); },
+  bLang: () => { lang = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length]; settings.lang = lang; save(); if ('speechSynthesis' in window) speechSynthesis.cancel(); speech.busy = 0; applyLanguage(); say('sayLang', null, 0); setTimeout(() => sayGoal(true), 1200); }
+};
+for (const id in ACTIONS) $(id).addEventListener('pointerdown', e => { e.preventDefault(); unlock(); ACTIONS[id](); });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// map: tap = action, one-finger drag = pan, two fingers = pinch zoom, wheel = zoom
+const ptrs = new Map(); let gesture = null;
+const canvasXY = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cam.dpr, (e.clientY - r.top) * cam.dpr]; };
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault(); const first = !unlocked; unlock(); cv.setPointerCapture(e.pointerId);
+  const [x, y] = canvasXY(e); ptrs.set(e.pointerId, { x, y });
+  if (ptrs.size === 1) gesture = { type: 'tap', sx: x, sy: y, first };
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; }
+});
+cv.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p || !gesture) return;
+  const [x, y] = canvasXY(e), dx = x - p.x, dy = y - p.y; p.x = x; p.y = y;
+  if (gesture.type === 'pinch' && ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    zoomAt(d / gesture.d, (a.x + b.x) / 2, (a.y + b.y) / 2); gesture.d = d;
+    if (!cam.follow) { cam.x -= dx / 2 / cam.z; cam.y -= dy / 2 / cam.z; clampCam(); }
+  } else if (gesture.type === 'tap' && Math.hypot(x - gesture.sx, y - gesture.sy) > 12 * cam.dpr) gesture.type = 'pan';
+  if (gesture.type === 'pan') { cam.follow = false; cam.target = null; cam.x -= dx / cam.z; cam.y -= dy / cam.z; clampCam(); updateButtons(); }
+});
+function endPtr(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  if (gesture && gesture.type === 'tap' && ptrs.size === 1) {
+    if (inRect(gesture.sx, gesture.sy, panelRect)) { if (!gesture.first) sayGoal(true); }
+    else tapAt(cam.x + gesture.sx / cam.z, cam.y + gesture.sy / cam.z);
+  }
+  ptrs.delete(e.pointerId);
+  if (ptrs.size === 0) gesture = null; else if (gesture && gesture.type === 'pinch') gesture = { type: 'done' };
+}
+cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = canvasXY(e); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, x, y); }, { passive: false });
+function tapAt(x, y) {
+  const hit = Math.max(1, 26 * cam.dpr / cam.z);
+  for (const nid of switches) { const n = nodes[nid]; if (Math.hypot(n.badge.x - x, n.badge.y - y) < Math.max(14, hit)) { flipSwitch(nid); return; } }
+  if (veh.some(v => Math.hypot(v.c.x - x, v.c.y - y) < Math.max(12, hit))) { sfx.horn(); return; }
+  for (const car of cars) { const p = pathAt(carPaths[car.p], car.s); if (Math.hypot(p.x - x, p.y - y) < Math.max(10, hit)) { sfx.beep(); say('sayBeep', null, 3); return; } }
+  for (let pi = 0; pi < places.length; pi++) { const pl = places[pi]; if ((pl.house && inRect(x, y, pl.house, 4)) || inRect(x, y, pl.plat, 4)) { if (placeOpen(pi)) { sfx.chime(); say('sayStation', { name: t(pl.key) }, 2); } else { sfx.no(); say('sayClosed', null, 2); } return; } }
+}
+document.addEventListener('keydown', e => {
+  unlock();
+  const k = e.key;
+  if (k === 'ArrowRight' || k === 'd') setControl('fwd');
+  else if (k === 'ArrowLeft' || k === 'a') setControl('back');
+  else if (k === ' ' || k === 'ArrowDown' || k === 's') setControl('stop');
+  else if (k === 'h') sfx.horn();
+  else if (k === '+' || k === '=') addCarriage();
+  else if (k === '-' || k === '_') removeCarriage();
+  else if (k === 'z') ACTIONS.bZoomIn(); else if (k === 'x') ACTIONS.bZoomOut(); else if (k === 'f') ACTIONS.bFollow();
+  else if (k === 'l') ACTIONS.bLang(); else if (k === 'g') sayGoal(true);
+  else if (k >= '1' && k <= '7') flipSwitch(switches[+k - 1]);
+  else return;
+  e.preventDefault();
+});
+window.addEventListener('resize', fit); fit();
+applyLanguage();
+startLevel();
+
+// -------------------------------------------------------------- main loop
+let last = performance.now(), accT = 0; const DT = 1 / 60;
+function frame(now) {
+  if (!cam.init || cv.width !== Math.round(cv.clientWidth * cam.dpr)) fit();
+  accT += Math.min(0.1, (now - last) / 1000); last = now;
+  while (accT >= DT) { update(DT); accT -= DT; }
+  render(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// debug/test hook (harmless for players)
+window.game = { train, nodes, edges, places, crossings, cars, carPaths, stopLines, settings, cam, LEVELS, PL, update, setControl, addCarriage, removeCarriage, flipSwitch, isLocked, edgeLocked, vehicles: () => veh, distToEnd, render, getGoal: () => goal, isBusy: () => levelBusy, save };
+</script>
+</body>
+</html>

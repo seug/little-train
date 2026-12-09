@@ -224,9 +224,12 @@ function updateRumble(speedFrac) {
 const speech = { busy: 0, last: {}, voice: null };
 function pickVoice() {
   if (!('speechSynthesis' in window)) return;
-  const vs = speechSynthesis.getVoices(), L = I18N[lang]._speechLang;
-  speech.voice = vs.find(v => v.lang === L && /samantha|milena|google|female|zira|aria|jenny|irina|svetlana/i.test(v.name))
-    || vs.find(v => v.lang === L) || vs.find(v => v.lang.slice(0, 2) === L.slice(0, 2)) || null;
+  /* browsers write "ru-RU", "ru_RU" or "RU-ru": compare normalized */
+  const nl = s => (s || '').replace('_', '-').toLowerCase();
+  const vs = speechSynthesis.getVoices(), L = nl(I18N[lang]._speechLang), L2 = L.slice(0, 2);
+  speech.count = vs.length;
+  speech.voice = vs.find(v => nl(v.lang) === L && /samantha|milena|google|female|zira|aria|jenny|irina|svetlana|katya|yuri/i.test(v.name))
+    || vs.find(v => nl(v.lang) === L) || vs.find(v => nl(v.lang).slice(0, 2) === L2) || null;
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function sayText(text, id, cool = 4, force = false) {
@@ -234,6 +237,10 @@ function sayText(text, id, cool = 4, force = false) {
   const now = performance.now() / 1000;
   if (!force && speech.last[id] && now - speech.last[id] < cool) return;
   if (!force && speech.busy >= 2) return;
+  if (!speech.voice) pickVoice();
+  /* voices are known but none speaks this language: stay silent instead of
+     letting e.g. an English voice mangle Russian text */
+  if (!speech.voice && speech.count > 0) return;
   speech.last[id] = now;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = I18N[lang]._speechLang; if (speech.voice) u.voice = speech.voice;
@@ -347,6 +354,9 @@ function makeGoal() {
 }
 function sayGoal(force) {
   if (!goal) return;
+  const key = lang + goal.level + (goal.level ? '' : goal.kind + goal.from), now = performance.now();
+  if (force && speech.goalKey === key && now - speech.goalAt < 4000) return; /* no double announce */
+  speech.goalKey = key; speech.goalAt = now;
   if (goal.level) sayText(I18N[lang].levels[goal.level - 1], 'goal', force ? 0 : 6, force);
   else sayText(t('sayNewJob'), 'goal', force ? 0 : 6, force);
 }

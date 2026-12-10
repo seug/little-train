@@ -24,6 +24,10 @@
   #bHorn{background:#ffd166}#bMinus,#bPlus{background:#4895ef}
   #bVoice{width:clamp(40px,8vmin,64px);height:clamp(40px,8vmin,64px);background:#6c757d;padding:clamp(5px,1.2vmin,10px)}
   #bVoice.on{background:#8338ec;box-shadow:0 6px 0 rgba(0,0,0,.45)}
+  #bVoice{position:relative}
+  #bVoice.novoice{background:#6c757d}
+  #bVoice.novoice::after{content:'!';position:absolute;right:-6px;top:-6px;width:22px;height:22px;border-radius:50%;background:#ffca3a;color:#222;font:bold 16px/22px sans-serif;text-align:center;box-shadow:0 0 0 2px #222;animation:nvb 1.2s ease-in-out infinite}
+  @keyframes nvb{50%{transform:scale(1.25)}}
   #view{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:12px}
   #view button{width:clamp(44px,8vmin,64px);height:clamp(44px,8vmin,64px);background:rgba(29,31,51,.75);padding:clamp(6px,1.3vmin,11px)}
   #view button.on{background:#2a9d8f}
@@ -62,7 +66,7 @@ const I18N = {
   en: {
     _speechLang: 'en-US', title: 'Little Train',
     forward: 'Go forward', backward: 'Go backward', stop: 'Stop', horn: 'Horn',
-    addCar: 'Add a carriage', removeCar: 'Remove a carriage', voice: 'Voice on or off',
+    addCar: 'Add a carriage', removeCar: 'Remove a carriage', voice: 'Voice on or off', noVoice: 'This device has no voice for this language',
     follow: 'Follow the train', zoomIn: 'Zoom in', zoomOut: 'Zoom out', language: 'Language',
     stationRed: 'Red station', stationBlue: 'Blue station', stationYellow: 'Yellow station', stationPurple: 'Purple station',
     placeFactory: 'Factory', placeMine: 'Mine', placeFarm: 'Farm', placeDepot: 'Depot',
@@ -92,7 +96,7 @@ const I18N = {
   ru: {
     _speechLang: 'ru-RU', title: 'Паровозик',
     forward: 'Вперёд', backward: 'Назад', stop: 'Стоп', horn: 'Гудок',
-    addCar: 'Добавить вагон', removeCar: 'Убрать вагон', voice: 'Голос вкл/выкл',
+    addCar: 'Добавить вагон', removeCar: 'Убрать вагон', voice: 'Голос вкл/выкл', noVoice: 'На этом устройстве нет русского голоса',
     follow: 'Следить за поездом', zoomIn: 'Приблизить', zoomOut: 'Отдалить', language: 'Язык',
     stationRed: 'Красная станция', stationBlue: 'Синяя станция', stationYellow: 'Жёлтая станция', stationPurple: 'Фиолетовая станция',
     placeFactory: 'Завод', placeMine: 'Шахта', placeFarm: 'Ферма', placeDepot: 'Депо',
@@ -230,6 +234,15 @@ function pickVoice() {
   speech.count = vs.length;
   speech.voice = vs.find(v => nl(v.lang) === L && /samantha|milena|google|female|zira|aria|jenny|irina|svetlana|katya|yuri/i.test(v.name))
     || vs.find(v => nl(v.lang) === L) || vs.find(v => nl(v.lang).slice(0, 2) === L2) || null;
+  markVoice();
+}
+/* known before playing: if this device has voices but none for the chosen
+   language, the voice button turns grey with a blinking "!" badge */
+function markVoice() {
+  const b = document.getElementById('bVoice'); if (!b) return;
+  const missing = speech.count > 0 && !speech.voice;
+  b.classList.toggle('novoice', missing);
+  const label = missing ? t('noVoice') : t('voice'); b.title = label; b.setAttribute('aria-label', label);
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function sayText(text, id, cool = 4, force = false) {
@@ -965,13 +978,14 @@ function updateButtons() {
   $('bFwd').classList.toggle('on', train.control === 'fwd'); $('bBack').classList.toggle('on', train.control === 'back'); $('bStop').classList.toggle('on', train.control === 'stop');
   $('bVoice').classList.toggle('on', settings.voice); const vx = $('vx'); if (vx) vx.style.display = settings.voice ? 'none' : '';
   $('bFollow').classList.toggle('on', cam.follow);
+  markVoice();
 }
 let unlocked = false;
 function unlock() { if (unlocked) return; unlocked = true; audio(); if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } setTimeout(() => sayGoal(true), 300); }
 const ACTIONS = {
   bFwd: () => setControl('fwd'), bBack: () => setControl('back'), bStop: () => setControl('stop'),
   bHorn: () => sfx.horn(), bPlus: addCarriage, bMinus: removeCarriage,
-  bVoice: () => { settings.voice = !settings.voice; save(); updateButtons(); if (settings.voice) say('sayVoiceOn', null, 1); else if ('speechSynthesis' in window) speechSynthesis.cancel(); },
+  bVoice: () => { if (speech.count > 0 && !speech.voice) { sfx.no(); return; } settings.voice = !settings.voice; save(); updateButtons(); if (settings.voice) say('sayVoiceOn', null, 1); else if ('speechSynthesis' in window) speechSynthesis.cancel(); },
   bZoomIn: () => zoomAt(1.4, cv.width / 2, cv.height / 2), bZoomOut: () => zoomAt(1 / 1.4, cv.width / 2, cv.height / 2),
   bFollow: () => { cam.follow = true; cam.target = null; updateButtons(); },
   bLang: () => { lang = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length]; settings.lang = lang; save(); if ('speechSynthesis' in window) speechSynthesis.cancel(); speech.busy = 0; applyLanguage(); say('sayLang', null, 0); setTimeout(() => sayGoal(true), 1200); }

@@ -603,7 +603,7 @@ function setControl(c) {
   if (c === 'fwd' && distToEnd(1) < 1) { say('sayEnd'); sfx.bump(); shake('bFwd'); return; }
   if (c === 'back' && distToEnd(-1) < 1) { say('sayEnd'); sfx.bump(); shake('bBack'); return; }
   if (c === 'fwd' && !train.started) { train.started = true; say('sayStart'); sfx.horn(); }
-  if (c !== 'stop') { cam.follow = true; cam.target = null; }
+  if (c !== 'stop') { cam.follow = true; cam.target = null; train.lastDir = c; }
   train.control = c; updateButtons();
 }
 function addCarriage() {
@@ -878,6 +878,8 @@ function render() {
     if (closedLeg) glyph('lock', bx - 5, by - 5, 2, '#fff');
     else rotDraw(bx, by, a, () => { ctx.fillStyle = '#fff'; ctx.fillRect(-5, -1.5, 7, 3); ctx.beginPath(); ctx.moveTo(6.5, 0); ctx.lineTo(1, -5); ctx.lineTo(1, 5); ctx.fill(); });
   });
+  if (kbUsed) { const tn = shiftTarget(); if (tn !== null) { const n = nodes[tn], r = 13 + Math.sin(time * 6) * 1.5;
+    ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(n.badge.x, n.badge.y, r, 0, 7); ctx.stroke(); } }
   // goal markers: pulsing frames at the source (yellow) and target (green)
   if (goal && !levelBusy) [goal.from, goal.to].forEach((pi, j) => {
     const z = places[pi].zone, r = 6 + Math.sin(time * 4) * 2;
@@ -1030,21 +1032,49 @@ function tapAt(x, y) {
   for (const car of cars) { const p = pathAt(carPaths[car.p], car.s); if (Math.hypot(p.x - x, p.y - y) < Math.max(10, hit)) { sfx.beep(); say('sayBeep', null, 3); return; } }
   for (let pi = 0; pi < places.length; pi++) { const pl = places[pi]; if ((pl.house && inRect(x, y, pl.house, 4)) || inRect(x, y, pl.plat, 4)) { if (placeOpen(pi)) { sfx.chime(); say('sayStation', { name: t(pl.key) }, 2); } else { sfx.no(); say('sayClosed', null, 2); } return; } }
 }
+/* Keyboard, made for small hands:
+   Space = go / stop, Tab = change direction, Shift = flip the nearest switch ahead.
+   Letters use e.code, so they work with a Russian layout too. Held keys don't repeat. */
+let kbUsed = false;
+function shiftTarget() {
+  const dir = train.control === 'back' || (train.control === 'stop' && train.lastDir === 'back') ? -1 : 1;
+  let found = null;
+  walk(dir, 2000, (tr, off) => {
+    if (!tr) return true;
+    const nid = endNode(tr), n = nodes[nid];
+    if (n && n.type === 'switch' && n.trunk === tr.e && !edgeLocked(n.legs[1]) && !isLocked(nid)) { found = nid; return true; }
+  });
+  if (found !== null) return found;
+  /* nothing ahead on the track: take the closest arrow on screen */
+  const h = veh[0].c; let best = null, bd = Infinity;
+  for (const nid of switches) { const n = nodes[nid]; if (edgeLocked(n.legs[1])) continue; const d = Math.hypot(n.x - h.x, n.y - h.y); if (d < bd) { bd = d; best = nid; } }
+  return best;
+}
 document.addEventListener('keydown', e => {
   unlock();
-  const k = e.key;
-  if (k === 'ArrowRight' || k === 'd') setControl('fwd');
-  else if (k === 'ArrowLeft' || k === 'a') setControl('back');
-  else if (k === ' ' || k === 'ArrowDown' || k === 's') setControl('stop');
-  else if (k === 'h') sfx.horn();
-  else if (k === '+' || k === '=') addCarriage();
-  else if (k === '-' || k === '_') removeCarriage();
-  else if (k === 'z') ACTIONS.bZoomIn(); else if (k === 'x') ACTIONS.bZoomOut(); else if (k === 'f') ACTIONS.bFollow();
-  else if (k === 'l') ACTIONS.bLang(); else if (k === 'g') sayGoal(true);
+  const c = e.code, k = (c === 'ShiftLeft' || c === 'ShiftRight') ? 'Shift' : e.key;
+  if (k === ' ' || k === 'Tab' || k === 'Shift') { e.preventDefault(); if (e.repeat) return; kbUsed = true; }
+  if (k === ' ') { if (train.control !== 'stop') setControl('stop'); else { const d = train.lastDir || 'fwd', o = d === 'fwd' ? 'back' : 'fwd';
+    /* at a buffer stop: go the way that is open instead of bumping */
+    setControl(distToEnd(d === 'fwd' ? 1 : -1) < 1 && distToEnd(d === 'fwd' ? -1 : 1) >= 1 ? o : d); } }
+  else if (k === 'Tab') { const cur = train.control !== 'stop' ? train.control : (train.lastDir || 'fwd'); setControl(cur === 'fwd' ? 'back' : 'fwd'); }
+  else if (k === 'Shift') { const t2 = shiftTarget(); if (t2 !== null) flipSwitch(t2); }
+  else if (e.repeat) { if (k.startsWith('Arrow')) e.preventDefault(); return; }
+  else if (k === 'ArrowRight' || k === 'ArrowUp' || c === 'KeyD' || c === 'KeyW') setControl('fwd');
+  else if (k === 'ArrowLeft' || c === 'KeyA') setControl('back');
+  else if (k === 'ArrowDown' || c === 'KeyS') setControl('stop');
+  else if (c === 'KeyH' || k === 'Enter') sfx.horn();
+  else if (k === '+' || k === '=' || c === 'NumpadAdd') addCarriage();
+  else if (k === '-' || k === '_' || c === 'NumpadSubtract') removeCarriage();
+  else if (c === 'KeyZ') ACTIONS.bZoomIn(); else if (c === 'KeyX') ACTIONS.bZoomOut(); else if (c === 'KeyF') ACTIONS.bFollow();
+  else if (c === 'KeyL') ACTIONS.bLang(); else if (c === 'KeyG') sayGoal(true);
   else if (k >= '1' && k <= '7') flipSwitch(switches[+k - 1]);
   else return;
-  e.preventDefault();
+  kbUsed = true; e.preventDefault();
 });
+/* a focused button would also "click" on Space keyup: swallow it */
+document.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Tab') e.preventDefault(); });
+document.querySelectorAll('button').forEach(b => b.tabIndex = -1);
 window.addEventListener('resize', fit); fit();
 applyLanguage();
 startLevel();

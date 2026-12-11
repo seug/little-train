@@ -81,7 +81,7 @@ const I18N = {
     sayLevelDone: 'Hooray! Job done!', sayNewPath: 'A new track is open!', sayFixed: 'The broken engine is fixed!',
     sayAllDone: 'You finished all the levels! You are a great driver!', sayNewJob: 'New job! Look at the picture.',
     lifePerson: 'Hello!', lifeWorker: 'Hard at work!', lifeDog: 'Woof! A doggy!', lifeCat: 'Meow! A kitty!', lifeCow: 'Moo! A cow!', lifeSheep: 'Baa! A sheep!',
-    lifeDeer: 'A deer!', lifeRabbit: 'A bunny!', lifeFox: 'A fox!', lifeHedgehog: 'A hedgehog!', lifeDuck: 'Quack! A duck!', lifeBird: 'Tweet! A bird!', lifeTractor: 'A tractor!',
+    lifeDeer: 'A deer!', lifeRabbit: 'A bunny!', lifeFox: 'A fox!', lifeHedgehog: 'A hedgehog!', lifeDuck: 'Quack! A duck!', lifeBird: 'Tweet! A bird!', lifeTractor: 'A tractor!', sayStopHere: 'Stop here!', sayTapArrow: 'Tap the arrow!', sayOtherWay: "Let's go the other way!",
     levels: [
       'Level one. Take three people from the red station to the blue station.',
       'Level two. Bring three loads of coal from the mine to the factory.',
@@ -113,7 +113,7 @@ const I18N = {
     sayLevelDone: 'Ура! Задание выполнено!', sayNewPath: 'Открылся новый путь!', sayFixed: 'Сломанный паровоз починили!',
     sayAllDone: 'Ты прошёл все уровни! Ты лучший машинист!', sayNewJob: 'Новое задание! Посмотри на картинку.',
     lifePerson: 'Привет!', lifeWorker: 'Работаем!', lifeDog: 'Гав! Собачка!', lifeCat: 'Мяу! Котик!', lifeCow: 'Му! Корова!', lifeSheep: 'Бе-е! Овечка!',
-    lifeDeer: 'Олень!', lifeRabbit: 'Зайчик!', lifeFox: 'Лиса!', lifeHedgehog: 'Ёжик!', lifeDuck: 'Кря! Уточка!', lifeBird: 'Чик-чирик! Птичка!', lifeTractor: 'Трактор!',
+    lifeDeer: 'Олень!', lifeRabbit: 'Зайчик!', lifeFox: 'Лиса!', lifeHedgehog: 'Ёжик!', lifeDuck: 'Кря! Уточка!', lifeBird: 'Чик-чирик! Птичка!', lifeTractor: 'Трактор!', sayStopHere: 'Остановись здесь!', sayTapArrow: 'Нажми на стрелку!', sayOtherWay: 'Поехали в другую сторону!',
     levels: [
       'Уровень один. Отвези трёх пассажиров с красной станции на синюю.',
       'Уровень два. Привези три груза угля из шахты на завод.',
@@ -596,9 +596,9 @@ function clearLeftovers() {
   train.cars.forEach((c, ci) => { if (c.units.length && veh[ci + 1]) sparkle(veh[ci + 1].c.x, veh[ci + 1].c.y); c.units = []; c.pending = 0; });
 }
 let board = null;
-function startBoarding(pi) {
+function startBoarding(pi, quiet) {
   const pl = places[pi];
-  sfx.chime(); say('sayStation', { name: t(pl.key) }, 8);
+  if (!quiet) { sfx.chime(); say('sayStation', { name: t(pl.key) }, 8); }
   const q = [];
   train.cars.forEach((car, ci) => car.units.forEach(u => { if (u.dest === pi) q.push({ type: 'off', ci, u }); }));
   const offs = q.length, offPeople = q.some(a => a.u.kind === 'person');
@@ -685,6 +685,7 @@ function capFor(d, margin) { return Math.sqrt(2 * DEC * Math.max(0, d - margin))
 function update(dt) {
   time += dt;
   updateLife(dt);
+  updateGuide(dt);
   crossings.forEach((c, ci) => {
     c.trainD = distToTrackPoint(c.e, c.s);
     const was = c.closed;
@@ -730,6 +731,8 @@ function update(dt) {
   places.forEach((pl, pi) => { if (placeOpen(pi) && veh.some(v => inZone(pl, v.c))) here = pi; });
   if (here < 0) train.served = -1;
   else if (train.stopT > 0.4 && train.served !== here && !board) { train.served = here; startBoarding(here); }
+  /* still standing here and new cargo/people appeared: load them too */
+  else if (train.stopT > 1 && train.served === here && !board && places[here].waiting.length && train.cars.some(c => c.units.length + (c.pending || 0) < SEATS)) startBoarding(here, true);
   stepBoarding(dt);
   places.forEach((pl, pi) => { pl.timer -= dt; if (pl.timer <= 0) { pl.timer = goal && goal.from === pi ? rr(2.5, 4) : rr(14, 24); spawnAt(pi); } });
   // road cars
@@ -1108,6 +1111,92 @@ function tapLife(x, y, hit) {
   return true;
 }
 
+// --------------------------------------------------------------- guide
+// GPS for small drivers: glowing dots from the train to where it must go
+// next (yellow = pick up, green = deliver) and a bouncing arrow on every
+// switch that is set the wrong way. Recomputed four times a second.
+const placeTrack = places.map(pl => {
+  for (let e = 0; e < edges.length; e++) { const P = edges[e].path, ss = []; P.pts.forEach((q, i) => { if (inZone(pl, q)) ss.push(P.cum[i]); }); if (ss.length > 3) return { e, s0: Math.min(...ss), s1: Math.max(...ss) }; }
+  return null;
+});
+let guide = null, guideT = 0;
+function guideTarget() {
+  if (!goal || levelBusy) return null;
+  const carrying = train.cars.some(c => c.units.some(u => u.dest === goal.to));
+  return carrying ? { pi: goal.to, col: '#06d6a0' } : { pi: goal.from, col: '#ffd60a' };
+}
+/* Shortest route (Dijkstra over track traversals) from either end of the train
+   to the target zone. One reversal is allowed, on any edge long enough to hold
+   the whole train past the last switch. Driving backward costs more (slower). */
+function planRoute(pi) {
+  const pt = placeTrack[pi]; if (!pt) return null;
+  const TL = trainLen(), r = train.route, mid = (pt.s0 + pt.s1) / 2, wt = d => d > 0 ? 1 : 1.6;
+  const last = r[r.length - 1], open = [], seen = new Set(); let best = null;
+  /* turning around while already rolling costs braking time: avoids flip-flopping */
+  const turn = d => (train.v > 3 && d < 0) || (train.v < -3 && d > 0) ? 160 : 0;
+  open.push({ cost: turn(1), tr: last, from: trLen(last) - (routeTotal() - train.head), dir: 1, phase: 0, first: true, prev: null });
+  open.push({ cost: turn(-1), tr: { e: r[0].e, rev: !r[0].rev }, from: trLen(r[0]) - (train.head - TL), dir: -1, phase: 0, first: true, prev: null });
+  while (open.length) {
+    let bi = 0; for (let i = 1; i < open.length; i++) if (open[i].cost < open[bi].cost) bi = i;
+    const st = open.splice(bi, 1)[0];
+    if (best && st.cost >= best.cost) break;
+    const key = st.tr.e + ':' + st.tr.rev + ':' + st.phase + ':' + st.dir + ':' + (st.first ? 'f' : Math.round(st.from));
+    if (seen.has(key)) continue; seen.add(key);
+    const L = trLen(st.tr), w = wt(st.dir);
+    if (st.tr.e === pt.e) { const tm = st.tr.rev ? L - mid : mid; if (tm >= st.from - 1) { const cst = st.cost + Math.max(0, tm - st.from) * w; if (!best || cst < best.cost) best = { cost: cst, st, b: Math.max(st.from, tm) }; } }
+    if (st.phase === 0 && !st.first) { const R = Math.max(st.from, TL + 10); if (R <= L - 4) open.push({ cost: st.cost + (R - st.from) * w + 120, tr: { e: st.tr.e, rev: !st.tr.rev }, from: L - (R - TL), dir: -st.dir, phase: 1, first: false, prev: st, revAt: R }); }
+    const nid = endNode(st.tr), n = nodes[nid]; if (n.type !== 'switch') continue;
+    for (const e2 of (n.trunk === st.tr.e ? n.legs : [n.trunk])) if (!edgeLocked(e2)) open.push({ cost: st.cost + (L - st.from) * w, tr: { e: e2, rev: edges[e2].a !== nid }, from: 0, dir: st.dir, phase: st.phase, first: false, prev: st, via: nid });
+  }
+  if (!best) return null;
+  const segs = []; let cur = best.st, end = best.b;
+  while (cur) { const sg = { tr: cur.tr, a: cur.from, b: end, dir: cur.dir, via: cur.via, afterRev: cur.revAt !== undefined }; segs.unshift(sg);
+    if (!cur.prev) break; end = sg.afterRev ? cur.revAt : trLen(cur.prev.tr); cur = cur.prev; }
+  return { cost: best.cost, segs, dir: segs[0].dir };
+}
+function updateGuide(dt) {
+  guideT -= dt; if (guideT > 0) return; guideT = 0.25;
+  const tg = guideTarget(); if (!tg) { guide = null; return; }
+  const here = veh.some(v => inZone(places[tg.pi], v.c)), p = planRoute(tg.pi), wrong = [];
+  let revPt = null;
+  if (p) { let dist = 0; p.segs.forEach((sg, i) => {
+    if (i > 0 && sg.afterRev && !revPt) { const ps = p.segs[i - 1], P = edges[ps.tr.e].path; revPt = { ...pathAt(P, ps.tr.rev ? P.len - ps.b : ps.b), dist }; }
+    if (i > 0 && sg.via !== undefined) { const n = nodes[sg.via]; if (n.trunk === p.segs[i - 1].tr.e) { const need = n.legs.indexOf(sg.tr.e); if (n.state !== need && !wrong.some(w2 => w2.nid === sg.via)) wrong.push({ nid: sg.via, dist, dir: p.segs[i - 1].dir }); } }
+    dist += sg.b - sg.a; }); }
+  guide = { ...tg, here, p, dir: p ? p.dir : 0, wrong, revPt };
+  /* gentle voice hints */
+  const mv = train.control !== 'stop' && Math.abs(train.v) > 3, goingDir = train.v > 0 ? 1 : -1;
+  if (here && mv && train.served !== tg.pi) { say('sayStopHere', null, 7); pulse('bStop'); }
+  else if (mv && p && wrong.length && wrong[0].dir === goingDir && p.dir === goingDir && wrong[0].dist < 150) say('sayTapArrow', null, 8);
+  else if (mv && p && p.dir !== goingDir) { say('sayOtherWay', null, 14); pulse(p.dir > 0 ? 'bFwd' : 'bBack'); }
+}
+function drawGuide() {
+  if (!guide) return;
+  const col = guide.col, ph = (time * 24) % 10;
+  if (guide.p && !guide.here) {
+    guide.p.segs.forEach((sg, i) => { const P = edges[sg.tr.e].path, L = P.len, after = guide.revPt && sg.afterRev || (guide.revPt && i > 0 && guide.p.segs.slice(0, i + 1).some(x => x.afterRev));
+      for (let s = sg.a + ((ph - sg.a) % 10 + 10) % 10; s <= sg.b; s += 10) { if (i === 0 && s - sg.a < 14) continue;
+        const q = pathAt(P, sg.tr.rev ? L - s : s);
+        if (after) { R(ctx, q.x - 1.5, q.y - 1.5, 3, 3, 'rgba(0,0,0,.3)'); R(ctx, q.x - 1, q.y - 1, 2, 2, col); }
+        else { R(ctx, q.x - 2, q.y - 2, 4, 4, 'rgba(0,0,0,.35)'); R(ctx, q.x - 1.5, q.y - 1.5, 3, 3, col); } } });
+    /* U-turn marker where the train must change direction */
+    if (guide.revPt) { const { x, y } = guide.revPt, k = 1 + Math.sin(time * 6) * 0.12;
+      ctx.save(); ctx.translate(x, y - 16); ctx.scale(k, k);
+      ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.arc(1, 1, 8, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 8, 0, 7); ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(0, 0, 4, Math.PI * 0.15, Math.PI * 1.55); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(1.5, -6.5); ctx.lineTo(5.5, -3.5); ctx.lineTo(1, -1); ctx.fill(); ctx.restore(); }
+  }
+  /* bouncing arrow above the place to go */
+  const z = places[guide.pi].zone, cx = (z[0] + z[2]) / 2, top = z[1] - 14 - Math.abs(Math.sin(time * 4)) * 5;
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.moveTo(cx - 6, top + 1); ctx.lineTo(cx + 7, top + 1); ctx.lineTo(cx + 0.5, top + 9); ctx.fill();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx - 6, top); ctx.lineTo(cx + 6, top); ctx.lineTo(cx, top + 8); ctx.fill(); ctx.fillRect(cx - 2, top - 6, 4, 6);
+  /* "tap me" on wrong switches */
+  guide.wrong.forEach(w => { const n = nodes[w.nid], bx = n.badge.x, by = n.badge.y, r = 12 + Math.sin(time * 8) * 2, up = by - 16 - Math.abs(Math.sin(time * 6)) * 4;
+    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(bx, by, r, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(bx - 5, up); ctx.lineTo(bx + 5, up); ctx.lineTo(bx, up + 6); ctx.fill(); ctx.fillRect(bx - 1.5, up - 5, 3, 5); });
+}
+
 // 5x5 pixel glyphs for the goal panel (no letters needed)
 const GLYPH = {
   station: ['..#..', '.###.', '#####', '.#.#.', '.###.'], factory: ['#...#', '#.#.#', '#####', '#####', '#####'],
@@ -1161,6 +1250,7 @@ function render() {
     if (closedLeg) glyph('lock', bx - 5, by - 5, 2, '#fff');
     else rotDraw(bx, by, a, () => { ctx.fillStyle = '#fff'; ctx.fillRect(-5, -1.5, 7, 3); ctx.beginPath(); ctx.moveTo(6.5, 0); ctx.lineTo(1, -5); ctx.lineTo(1, 5); ctx.fill(); });
   });
+  drawGuide();
   if (kbUsed) { const tn = shiftTarget(); if (tn !== null) { const n = nodes[tn], r = 13 + Math.sin(time * 6) * 1.5;
     ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(n.badge.x, n.badge.y, r, 0, 7); ctx.stroke(); } }
   // goal markers: pulsing frames at the source (yellow) and target (green)
@@ -1376,7 +1466,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // debug/test hook (harmless for players)
-window.game = { train, nodes, edges, places, crossings, cars, carPaths, stopLines, settings, cam, LEVELS, PL, update, setControl, addCarriage, removeCarriage, flipSwitch, isLocked, edgeLocked, vehicles: () => veh, life: LIFE, distToEnd, render, getGoal: () => goal, isBusy: () => levelBusy, save };
+window.game = { train, nodes, edges, places, crossings, cars, carPaths, stopLines, settings, cam, LEVELS, PL, update, setControl, addCarriage, removeCarriage, flipSwitch, isLocked, edgeLocked, vehicles: () => veh, life: LIFE, guide: () => guide, distToEnd, render, getGoal: () => goal, isBusy: () => levelBusy, save };
 </script>
 </body>
 </html>

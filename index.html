@@ -257,8 +257,13 @@ function pickVoice() {
   const nl = s => (s || '').replace('_', '-').toLowerCase();
   const vs = speechSynthesis.getVoices(), L = nl(I18N[lang]._speechLang), L2 = L.slice(0, 2);
   speech.count = vs.length;
-  speech.voice = vs.find(v => nl(v.lang) === L && /samantha|milena|google|female|zira|aria|jenny|irina|svetlana|katya|yuri/i.test(v.name))
-    || vs.find(v => nl(v.lang) === L) || vs.find(v => nl(v.lang).slice(0, 2) === L2) || null;
+  const same = vs.filter(v => nl(v.lang) === L), near = vs.filter(v => nl(v.lang).slice(0, 2) === L2);
+  /* prefer on-device voices: Chrome's online "Google" voices silently fall
+     back to the default (English) voice when they fail, which then reads
+     Russian letters like transliteration */
+  const best = list => list.find(v => v.localService && /milena|samantha|irina|svetlana|katya|yuri|zira|aria|jenny|female/i.test(v.name))
+    || list.find(v => v.localService) || list[0];
+  speech.voice = best(same) || best(near) || null;
   markVoice();
 }
 /* known before playing: if this device has voices but none for the chosen
@@ -267,21 +272,25 @@ function markVoice() {
   const b = document.getElementById('bVoice'); if (!b) return;
   const missing = speech.count > 0 && !speech.voice;
   b.classList.toggle('novoice', missing);
-  const label = missing ? t('noVoice') : t('voice'); b.title = label; b.setAttribute('aria-label', label);
+  const label = missing ? t('noVoice') : t('voice'); b.title = label + (speech.voice ? ' — ' + speech.voice.name : ''); b.setAttribute('aria-label', label);
 }
-if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = () => { pickVoice(); const p = speech.pending; speech.pending = null; if (p && speech.voice) sayText(...p); }; }
 function sayText(text, id, cool = 4, force = false) {
   if (!settings.voice || !('speechSynthesis' in window)) return;
   const now = performance.now() / 1000;
   if (!force && speech.last[id] && now - speech.last[id] < cool) return;
   if (!force && speech.busy >= 2) return;
-  if (!speech.voice) pickVoice();
-  /* voices are known but none speaks this language: stay silent instead of
-     letting e.g. an English voice mangle Russian text */
-  if (!speech.voice && speech.count > 0) return;
+  pickVoice(); /* fresh voice objects each time: stale ones are ignored by some browsers */
+  /* no matching voice (or the voice list is not loaded yet): stay silent
+     instead of letting the default English voice mangle Russian text;
+     an important line is retried once the voices arrive */
+  if (!speech.voice) {
+    if (!speech.count && force) { speech.pending = [text, id, cool, force]; }
+    return;
+  }
   speech.last[id] = now;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = I18N[lang]._speechLang; if (speech.voice) u.voice = speech.voice;
+  u.voice = speech.voice; u.lang = speech.voice.lang;
   u.rate = 0.95; u.pitch = 1.2;
   let done = false; const fin = () => { if (!done) { done = true; speech.busy = Math.max(0, speech.busy - 1); } };
   u.onend = fin; u.onerror = fin; setTimeout(fin, 9000);
